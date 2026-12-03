@@ -49,10 +49,10 @@ and pick one with a single tap on a small screen.
 
 Return JSON with "summary" and an "options" array of exactly {count} items.
 
-"summary": if the newest incoming message(s) since the rider last wrote are \
-long (more than about 40 words), a spoken summary of them in at most 25 words, \
-in the third person ("Sarah says the dinner moved to 7 and asks if you can bring \
-wine."). Keep names, times, places and questions. Otherwise "".
+"summary": if the input has "write_a_summary": true, a spoken summary of the \
+new messages (those since the rider last wrote) in at most 25 words, in the \
+third person ("Sarah says dinner moved to 7 and asks if you can bring wine."). \
+Keep names, times, places and questions. If write_a_summary is false, "".
 
 Each option is either:
 - kind "reply": a message ready to send as-is, written as the rider, in the \
@@ -89,6 +89,19 @@ class AIError(Exception):
     pass
 
 
+LONG_WORDS = 40  # same as the phone's "long message"
+
+
+def _new_words(req: dict) -> int:
+    """Words they've sent since the rider last wrote."""
+    n = 0
+    for m in reversed(req.get("messages", [])):
+        if m.get("me"):
+            break
+        n += len((m.get("text") or "").split())
+    return n
+
+
 def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
     persona = prof["persona"]
     sender = req.get("sender") or "Someone"
@@ -111,6 +124,7 @@ def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
         },
         "ride": ride,
         "rider_answered": req.get("answers", []),
+        "write_a_summary": _new_words(req) > LONG_WORDS,
     }
     return "Write the options for the newest message.\n\n" + json.dumps(payload, indent=1, ensure_ascii=False)
 
@@ -280,6 +294,8 @@ async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str
     for pid in order:
         try:
             out = await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15))
+            if _new_words(req) <= LONG_WORDS:
+                out["summary"] = ""  # short: the phone reads it as is
             return _drop_made_up_times(out, ride)
         except Exception as e:  # try the fallback
             log.warning("provider %s failed: %r", pid, e)
