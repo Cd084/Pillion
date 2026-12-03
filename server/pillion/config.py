@@ -28,8 +28,8 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
     "custom": {"type": "openai", "base_url": "http://localhost:1234/v1", "model": ""},
 }
 
+# Settings shared by everyone on this server.
 DEFAULTS: dict[str, Any] = {
-    "api_token": "",  # filled with a random value on first start
     "ai": {
         "providers": [],  # [{id, name, preset, type, base_url, model, api_key, effort}]
         "primary": "",
@@ -37,18 +37,34 @@ DEFAULTS: dict[str, Any] = {
         "timeout_s": 15,
     },
     "ha": {"url": "", "token": ""},
-    "home": {"source": "ha", "lat": None, "lon": None},
     "eta": {"provider": "osrm", "osrm_url": "https://router.project-osrm.org", "google_key": ""},
+    "timezone": "America/Toronto",
+    "profiles": [],  # one per rider; each phone key belongs to one profile
+}
+
+# Settings that belong to one rider.
+PROFILE_DEFAULTS: dict[str, Any] = {
+    "id": "",
+    "name": "",
+    "api_token": "",
     "persona": {
-        "name": "",
         "about": "I'm riding my motorcycle and can't type. Keep replies short and natural.",
         "style": "Casual, friendly, short. No emojis unless the other person uses them.",
         "contacts": [],  # [{match, notes}]
     },
     "replies": {"count": 4, "language": "English"},
+    "home": {"source": "ha", "lat": None, "lon": None},
     "buttons": [],  # [{id, label, entity_id, confirm}]
-    "timezone": "America/Toronto",
 }
+
+LEGACY_PROFILE_KEYS = ("api_token", "persona", "replies", "home", "buttons")
+
+
+def new_profile(name: str = "Rider") -> dict:
+    p = json.loads(json.dumps(PROFILE_DEFAULTS))
+    p.update(id=secrets.token_hex(4), name=name, api_token=secrets.token_urlsafe(32))
+    return p
+
 
 _lock = threading.Lock()
 
@@ -68,11 +84,38 @@ def load() -> dict:
         saved = {}
         if CONFIG_FILE.exists():
             saved = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        changed = False
+        if not saved.get("profiles"):
+            # First start, or a config from before profiles existed.
+            first = new_profile(saved.get("persona", {}).get("name") or "Rider")
+            for k in LEGACY_PROFILE_KEYS:
+                if k in saved:
+                    first[k] = saved[k] if k != "persona" else _merge(first["persona"], saved[k])
+            first["persona"].pop("name", None)
+            if not first["api_token"]:
+                first["api_token"] = secrets.token_urlsafe(32)
+            saved["profiles"] = [first]
+            changed = True
+        for k in LEGACY_PROFILE_KEYS:
+            if k in saved:
+                saved.pop(k)
+                changed = True
         cfg = _merge(DEFAULTS, saved)
-        if not cfg["api_token"]:
-            cfg["api_token"] = secrets.token_urlsafe(24)
+        cfg["profiles"] = [_merge(PROFILE_DEFAULTS, p) for p in cfg["profiles"]]
+        for p in cfg["profiles"]:
+            if not p["api_token"]:
+                p["api_token"] = secrets.token_urlsafe(32)
+                changed = True
+        if changed:
             _write(cfg)
         return cfg
+
+
+def profile_for_token(cfg: dict, token: str) -> dict | None:
+    for p in cfg["profiles"]:
+        if token and secrets.compare_digest(token, p["api_token"]):
+            return p
+    return None
 
 
 def save(cfg: dict) -> None:

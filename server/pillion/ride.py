@@ -49,8 +49,8 @@ async def _zones(cfg: dict) -> list[dict]:
     return zones
 
 
-async def _home(cfg: dict) -> tuple[float, float] | None:
-    h = cfg["home"]
+async def _home(cfg: dict, prof: dict) -> tuple[float, float] | None:
+    h = prof["home"]
     if h.get("source") == "manual" and h.get("lat") is not None:
         return float(h["lat"]), float(h["lon"])
     for z in await _zones(cfg):
@@ -82,7 +82,7 @@ async def _route_minutes(cfg: dict, lat, lon, hlat, hlon) -> float | None:
     return None
 
 
-async def describe(cfg: dict, loc: dict | None) -> dict:
+async def describe(cfg: dict, prof: dict, loc: dict | None) -> dict:
     try:
         tz = ZoneInfo(cfg.get("timezone") or "UTC")
     except Exception:
@@ -102,7 +102,7 @@ async def describe(cfg: dict, loc: dict | None) -> dict:
         if _haversine_km(lat, lon, z["lat"], z["lon"]) * 1000 <= z["radius_m"]:
             ride["currently_at"] = z["name"]
 
-    home = await _home(cfg)
+    home = await _home(cfg, prof)
     if home:
         dist = _haversine_km(lat, lon, *home)
         ride["km_from_home"] = round(dist, 1)

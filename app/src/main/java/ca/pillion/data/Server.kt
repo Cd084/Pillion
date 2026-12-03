@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -61,6 +62,14 @@ private data class Press(val service: String?)
 
 class ServerError(msg: String) : Exception(msg)
 
+/** LAN addresses where plain http is acceptable. */
+fun isLocal(host: String): Boolean {
+    if (host == "localhost" || host.endsWith(".local") || host.endsWith(".lan")) return true
+    val p = host.split('.').mapNotNull { it.toIntOrNull() }
+    if (p.size != 4) return false
+    return p[0] == 10 || p[0] == 127 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31)
+}
+
 /** The Pillion home server: AI replies and Home Assistant buttons. */
 class Server(private val settings: Settings) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
@@ -74,9 +83,20 @@ class Server(private val settings: Settings) {
         withContext(Dispatchers.IO) {
             val base = settings.serverUrl.trimEnd('/')
             if (base.isBlank()) throw ServerError("Server address not set")
+            val url = base.toHttpUrlOrNull() ?: throw ServerError("Server address is not valid")
+            // The key must never cross the internet unencrypted.
+            if (!url.isHttps && !isLocal(url.host)) throw ServerError("Use https:// for an address outside your home network")
             val req = Request.Builder()
                 .url(base + path)
                 .header("Authorization", "Bearer ${settings.token}")
+                .apply {
+                    // Cloudflare Access service token: Cloudflare turns away
+                    // anything without it before it reaches the home network.
+                    if (settings.cfClientId.isNotBlank()) {
+                        header("CF-Access-Client-Id", settings.cfClientId)
+                        header("CF-Access-Client-Secret", settings.cfClientSecret)
+                    }
+                }
                 .method(method, body?.toRequestBody(jsonType) ?: if (method == "POST") "{}".toRequestBody(jsonType) else null)
                 .build()
             http.newCall(req).execute().use { r ->
@@ -123,6 +143,13 @@ class Settings(context: Context) {
     var token: String
         get() = prefs.getString("token", "") ?: ""
         set(v) = prefs.edit().putString("token", v.trim()).apply()
+    /** Cloudflare Access service token (optional). */
+    var cfClientId: String
+        get() = prefs.getString("cf_id", "") ?: ""
+        set(v) = prefs.edit().putString("cf_id", v.trim()).apply()
+    var cfClientSecret: String
+        get() = prefs.getString("cf_secret", "") ?: ""
+        set(v) = prefs.edit().putString("cf_secret", v.trim()).apply()
     /** Handle messages even without Android Auto connected (for testing at home). */
     var alwaysOn: Boolean
         get() = prefs.getBoolean("always_on", false)

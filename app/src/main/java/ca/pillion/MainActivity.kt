@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -75,6 +76,8 @@ class MainActivity : ComponentActivity() {
         val s = app.settings
         var server by remember { mutableStateOf(s.serverUrl) }
         var token by remember { mutableStateOf(s.token) }
+        var cfId by remember { mutableStateOf(s.cfClientId) }
+        var cfSecret by remember { mutableStateOf(s.cfClientSecret) }
         var check by remember { mutableStateOf("") }
         var alwaysOn by remember { mutableStateOf(s.alwaysOn) }
         var speak by remember { mutableStateOf(s.speak) }
@@ -93,13 +96,21 @@ class MainActivity : ComponentActivity() {
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Server", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text("Address, e.g. http://192.168.1.20:8686") }, singleLine = true)
-                OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Phone key (from the server's web page)") }, singleLine = true)
+                OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Phone key (from the server's web page)") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation())
+                Text("Cloudflare Access service token (if the address goes through Cloudflare)", color = Color.Gray)
+                OutlinedTextField(cfId, { cfId = it }, Modifier.fillMaxWidth(), label = { Text("Client ID") }, singleLine = true)
+                OutlinedTextField(cfSecret, { cfSecret = it }, Modifier.fillMaxWidth(), label = { Text("Client secret") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button({
-                        s.serverUrl = server; s.token = token
+                        s.serverUrl = server; s.token = token; s.cfClientId = cfId; s.cfClientSecret = cfSecret
                         check = "Checking…"
                         scope.launch {
-                            check = try { app.server.hello(); app.server.warm(); "Connected" } catch (e: Exception) { "Failed: ${e.message}" }
+                            check = try {
+                                val who = Regex("\"profile\":\"([^\"]*)\"").find(app.server.hello())?.groupValues?.get(1)
+                                app.server.warm(); "Connected as ${who ?: "?"}"
+                            } catch (e: Exception) { "Failed: ${e.message}" }
                         }
                     }) { Text("Save & test") }
                     Spacer(Modifier.padding(8.dp))

@@ -72,12 +72,13 @@ class AIError(Exception):
     pass
 
 
-def build_user_prompt(req: dict, ride: dict, persona: dict) -> str:
+def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
+    persona = prof["persona"]
     sender = req.get("sender") or "Someone"
     notes = [c["notes"] for c in persona.get("contacts", [])
              if c.get("match") and c["match"].lower() in (sender + " " + (req.get("conversation") or "")).lower()]
     payload = {
-        "rider": {"name": persona.get("name") or "the rider",
+        "rider": {"name": prof.get("name") or "the rider",
                   "about": persona.get("about", ""), "style": persona.get("style", "")},
         "chat": {
             "app": req.get("app"),
@@ -193,15 +194,15 @@ async def run_provider(p: dict, system: str, user: str, timeout: float) -> dict:
     return out
 
 
-async def suggest(cfg: dict, req: dict, ride: dict, provider_id: str | None = None) -> dict:
+async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str | None = None) -> dict:
     ai = cfg["ai"]
     providers = {p["id"]: p for p in ai["providers"]}
     order = [provider_id] if provider_id else [ai.get("primary"), ai.get("fallback")]
     order = [i for i in dict.fromkeys(order) if i and i in providers]
     if not order:
         raise AIError("no AI connection set up - add one in the Pillion web page")
-    system = SYSTEM_PROMPT.format(count=cfg["replies"]["count"], language=cfg["replies"]["language"])
-    user = build_user_prompt(req, ride, cfg["persona"])
+    system = SYSTEM_PROMPT.format(count=prof["replies"]["count"], language=prof["replies"]["language"])
+    user = build_user_prompt(req, ride, prof)
     errors = []
     for pid in order:
         try:

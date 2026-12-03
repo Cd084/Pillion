@@ -37,9 +37,14 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 <main>
 
 <section>
-  <h2>Phone connection</h2>
-  <p class="hint">In the Pillion phone app, enter this server's address and this key.</p>
-  <label>Phone key</label>
+  <h2>Rider</h2>
+  <p class="hint">Each rider has their own phone key, buttons and reply style. AI, Home Assistant and route settings are shared.</p>
+  <div class="row">
+    <select id="profile" onchange="collect(); sel = this.selectedIndex; render()"></select>
+    <div style="flex:0; white-space:nowrap"><button class="small" onclick="addProfile()">Add rider</button>
+      <button class="small" onclick="removeProfile()">Remove</button></div>
+  </div>
+  <label>Phone key for this rider. Enter it in the Pillion phone app with the server's address.</label>
   <div class="row"><div class="mono" id="token"></div><div style="flex:0"><button class="small" onclick="newToken()">Make a new key</button></div></div>
 </section>
 
@@ -79,10 +84,10 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 </section>
 
 <section>
-  <h2>About you</h2>
-  <p class="hint">Helps the AI sound like you. Contact notes are matched against the sender's name.</p>
+  <h2>About this rider</h2>
+  <p class="hint">Helps the AI sound like them. Contact notes are matched against the sender's name.</p>
   <div class="row">
-    <div><label>Your name</label><input id="p-name"></div>
+    <div><label>Name</label><input id="p-name"></div>
     <div><label>Reply language</label><input id="r-language"></div>
     <div><label>Number of options</label><input id="r-count" type="number" min="2" max="6"></div>
   </div>
@@ -99,7 +104,7 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
     <div><label>Address</label><input id="ha-url" placeholder="http://homeassistant.local:8123"></div>
     <div><label>Long-lived access token</label><input id="ha-token" type="password"></div>
   </div>
-  <label>Buttons on the bike (in order)</label>
+  <label>This rider's buttons on the bike (in order)</label>
   <div id="buttons"></div>
   <div class="row" style="margin-top:8px">
     <select id="entity-pick"><option value="">Save, then load the device list →</option></select>
@@ -128,7 +133,8 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 <div class="savebar"><span id="status" class="dim"></span><button class="primary" onclick="save()">Save</button></div>
 
 <script>
-let cfg = null, presets = {}, entities = [];
+let cfg = null, presets = {}, entities = [], sel = 0;
+const prof = () => cfg.profiles[sel];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const status = (t, cls="dim") => { $("status").className = cls; $("status").textContent = t; };
@@ -142,7 +148,7 @@ async function api(path, opts={}) {
 
 async function load() {
   const j = await api("/admin/config");
-  cfg = j.config; presets = j.presets;
+  cfg = j.config; presets = j.presets; if (sel >= cfg.profiles.length) sel = 0;
   $("preset").innerHTML = Object.keys(presets).map(k => `<option value="${k}">${presetName(k)}</option>`).join("");
   render();
 }
@@ -152,16 +158,18 @@ function presetName(k) {
 }
 
 function render() {
-  $("token").textContent = cfg.api_token;
+  $("profile").innerHTML = cfg.profiles.map((p, i) => `<option ${i===sel?"selected":""}>${esc(p.name || "Rider " + (i+1))}</option>`).join("");
+  const P = prof();
+  $("token").textContent = P.api_token || "(save to make a key)";
   renderProviders();
   $("timeout").value = cfg.ai.timeout_s;
-  const p = cfg.persona;
-  $("p-name").value = p.name; $("p-about").value = p.about; $("p-style").value = p.style;
-  $("r-language").value = cfg.replies.language; $("r-count").value = cfg.replies.count;
+  const p = P.persona;
+  $("p-name").value = P.name; $("p-about").value = p.about; $("p-style").value = p.style;
+  $("r-language").value = P.replies.language; $("r-count").value = P.replies.count;
   renderContacts();
   $("ha-url").value = cfg.ha.url; $("ha-token").value = cfg.ha.token;
   renderButtons();
-  $("home-source").value = cfg.home.source; $("home-lat").value = cfg.home.lat ?? ""; $("home-lon").value = cfg.home.lon ?? "";
+  $("home-source").value = P.home.source; $("home-lat").value = P.home.lat ?? ""; $("home-lon").value = P.home.lon ?? "";
   $("eta-provider").value = cfg.eta.provider; $("eta-osrm").value = cfg.eta.osrm_url; $("eta-google").value = cfg.eta.google_key;
   $("tz").value = cfg.timezone;
 }
@@ -203,27 +211,27 @@ function removeProvider(i) {
 }
 
 function renderContacts() {
-  $("contacts").innerHTML = cfg.persona.contacts.map((c, i) => `
+  $("contacts").innerHTML = prof().persona.contacts.map((c, i) => `
     <div class="row" style="margin-bottom:6px">
-      <input placeholder="Name contains" value="${esc(c.match)}" oninput="cfg.persona.contacts[${i}].match=this.value" style="flex:0 1 180px">
-      <input placeholder="e.g. my girlfriend, lives with me" value="${esc(c.notes)}" oninput="cfg.persona.contacts[${i}].notes=this.value">
-      <button class="small" style="flex:0" onclick="cfg.persona.contacts.splice(${i},1);renderContacts()">✕</button>
+      <input placeholder="Name contains" value="${esc(c.match)}" oninput="prof().persona.contacts[${i}].match=this.value" style="flex:0 1 180px">
+      <input placeholder="e.g. my girlfriend, lives with me" value="${esc(c.notes)}" oninput="prof().persona.contacts[${i}].notes=this.value">
+      <button class="small" style="flex:0" onclick="prof().persona.contacts.splice(${i},1);renderContacts()">✕</button>
     </div>`).join("");
 }
-function addContact() { cfg.persona.contacts.push({match: "", notes: ""}); renderContacts(); }
+function addContact() { prof().persona.contacts.push({match: "", notes: ""}); renderContacts(); }
 
 function renderButtons() {
-  $("buttons").innerHTML = cfg.buttons.map((b, i) => `
+  $("buttons").innerHTML = prof().buttons.map((b, i) => `
     <div class="row" style="margin-bottom:6px; align-items:center">
-      <input value="${esc(b.label)}" oninput="cfg.buttons[${i}].label=this.value" style="flex:0 1 200px">
+      <input value="${esc(b.label)}" oninput="prof().buttons[${i}].label=this.value" style="flex:0 1 200px">
       <span class="mono dim">${esc(b.entity_id)}</span>
-      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${b.confirm ? "checked" : ""} onchange="cfg.buttons[${i}].confirm=this.checked"> ask YES/NO</label>
+      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${b.confirm ? "checked" : ""} onchange="prof().buttons[${i}].confirm=this.checked"> ask YES/NO</label>
       <span style="flex:0 0 auto">
         <button class="small" onclick="moveButton(${i},-1)">↑</button><button class="small" onclick="moveButton(${i},1)">↓</button>
-        <button class="small" onclick="cfg.buttons.splice(${i},1);renderButtons()">✕</button></span>
+        <button class="small" onclick="prof().buttons.splice(${i},1);renderButtons()">✕</button></span>
     </div>`).join("") || '<p class="dim">No buttons yet.</p>';
 }
-function moveButton(i, d) { const j = i + d; if (j < 0 || j >= cfg.buttons.length) return; [cfg.buttons[i], cfg.buttons[j]] = [cfg.buttons[j], cfg.buttons[i]]; renderButtons(); }
+function moveButton(i, d) { const j = i + d; if (j < 0 || j >= prof().buttons.length) return; [prof().buttons[i], prof().buttons[j]] = [prof().buttons[j], prof().buttons[i]]; renderButtons(); }
 async function loadEntities() {
   try { entities = (await api("/admin/entities")).entities;
     $("entity-pick").innerHTML = entities.map(e => `<option value="${e.entity_id}">${esc(e.name)} — ${e.entity_id} (${esc(e.state)})</option>`).join("");
@@ -233,17 +241,19 @@ function addButton() {
   const id = $("entity-pick").value; if (!id) return;
   const e = entities.find(x => x.entity_id === id);
   const domain = id.split(".")[0];
-  cfg.buttons.push({id: id.replace(/\W/g, "_"), label: e ? e.name : id, entity_id: id, confirm: ["cover", "lock"].includes(domain)});
+  prof().buttons.push({id: id.replace(/\W/g, "_"), label: e ? e.name : id, entity_id: id, confirm: ["cover", "lock"].includes(domain)});
   renderButtons();
 }
 
 function collect() {
   cfg.ai.primary = $("primary").value; cfg.ai.fallback = $("fallback").value; cfg.ai.timeout_s = +$("timeout").value || 15;
-  Object.assign(cfg.persona, {name: $("p-name").value, about: $("p-about").value, style: $("p-style").value});
-  cfg.replies = {language: $("r-language").value || "English", count: +$("r-count").value || 4};
+  const P = prof();
+  P.name = $("p-name").value;
+  Object.assign(P.persona, {about: $("p-about").value, style: $("p-style").value});
+  P.replies = {language: $("r-language").value || "English", count: +$("r-count").value || 4};
   cfg.ha = {url: $("ha-url").value.trim(), token: $("ha-token").value.trim()};
   const num = v => v.trim() === "" ? null : +v;
-  cfg.home = {source: $("home-source").value, lat: num($("home-lat").value), lon: num($("home-lon").value)};
+  P.home = {source: $("home-source").value, lat: num($("home-lat").value), lon: num($("home-lon").value)};
   cfg.eta = {provider: $("eta-provider").value, osrm_url: $("eta-osrm").value.trim(), google_key: $("eta-google").value.trim()};
   cfg.timezone = $("tz").value.trim() || "UTC";
 }
@@ -253,13 +263,26 @@ async function save() {
   catch (e) { status("Not saved: " + e.message, "bad"); }
 }
 async function newToken() {
-  if (!confirm("Make a new phone key? The phone will need the new one.")) return;
-  cfg.api_token = (await api("/admin/new-token", {method: "POST"})).api_token; $("token").textContent = cfg.api_token;
+  if (!prof().id || !prof().api_token) return status("Save first", "bad");
+  if (!confirm("Make a new phone key for " + (prof().name || "this rider") + "? Their phone will need the new one.")) return;
+  prof().api_token = (await api(`/admin/profiles/${prof().id}/new-key`, {method: "POST"})).api_token;
+  $("token").textContent = prof().api_token;
+}
+function addProfile() {
+  collect();
+  cfg.profiles.push({id: "", name: "New rider", api_token: "", persona: {about: prof().persona.about, style: "", contacts: []},
+                     replies: {...prof().replies}, home: {...prof().home}, buttons: []});
+  sel = cfg.profiles.length - 1; render();
+}
+function removeProfile() {
+  if (cfg.profiles.length < 2) return status("Keep at least one rider", "bad");
+  if (!confirm("Remove " + (prof().name || "this rider") + "? Their phone key stops working.")) return;
+  cfg.profiles.splice(sel, 1); sel = 0; render();
 }
 
 async function runTest() {
   const lat = $("t-lat").value.trim(), lon = $("t-lon").value.trim();
-  const body = {sender: $("t-sender").value, text: $("t-text").value, provider: $("t-provider").value};
+  const body = {sender: $("t-sender").value, text: $("t-text").value, provider: $("t-provider").value, profile: prof().id};
   if (lat && lon) body.location = {lat: +lat, lon: +lon, speed_mps: (+$("t-speed").value || 0) / 3.6,
                                    bearing: $("t-bearing").value.trim() === "" ? null : +$("t-bearing").value};
   $("t-out").innerHTML = '<p class="dim">Thinking…</p>';
