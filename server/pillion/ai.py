@@ -124,6 +124,12 @@ def _parse(text: str) -> dict:
     return {"options": opts}
 
 
+# A small context loads far faster than a model's default (55 s -> 9.5 s for
+# a 9B model with a 64K default on 2x P40). Warm-up and requests must use the
+# same value or Ollama reloads the model between them.
+OLLAMA_CTX = 8192
+
+
 async def _ollama(p: dict, system: str, user: str, timeout: float) -> str:
     body = {
         "model": p["model"],
@@ -132,7 +138,7 @@ async def _ollama(p: dict, system: str, user: str, timeout: float) -> str:
         "format": OPTIONS_SCHEMA,
         "think": False,  # thinking models are far too slow for this
         "keep_alive": "60m",
-        "options": {"temperature": 0.6},
+        "options": {"temperature": 0.6, "num_ctx": OLLAMA_CTX},
     }
     async with httpx.AsyncClient(timeout=timeout) as c:
         r = await c.post(p["base_url"].rstrip("/") + "/api/chat", json=body)
@@ -238,7 +244,8 @@ async def warm(cfg: dict) -> None:
             try:
                 async with httpx.AsyncClient(timeout=120) as c:
                     await c.post(p["base_url"].rstrip("/") + "/api/generate",
-                                 json={"model": p["model"], "keep_alive": "60m"})
+                                 json={"model": p["model"], "keep_alive": "60m",
+                                       "options": {"num_ctx": OLLAMA_CTX}})
                 log.info("warmed %s", p["model"])
             except Exception as e:
                 log.warning("warm-up of %s failed: %r", p["model"], e)
