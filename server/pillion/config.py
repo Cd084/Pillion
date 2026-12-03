@@ -38,6 +38,9 @@ DEFAULTS: dict[str, Any] = {
     },
     "ha": {"url": "", "token": ""},
     "eta": {"provider": "osrm", "osrm_url": "https://router.project-osrm.org", "google_key": ""},
+    # How event places become map points: "osm" (OpenStreetMap Nominatim, free),
+    # "google" (uses the Google key above) or "off".
+    "calendar": {"geocoder": "osm"},
     "timezone": "America/Toronto",
     "profiles": [],  # one per rider; each phone key belongs to one profile
 }
@@ -75,6 +78,9 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     "home": {"source": "ha", "lat": None, "lon": None},
     "buttons": [],  # [{id, label, entity_id, confirm}]
     "apps": {k: {**APP_RULE_DEFAULTS, "on": v["tested"]} for k, v in APP_CATALOG.items()},
+    # Calendar context: the phone's own calendars plus private ICS links.
+    "calendar": {"on": True, "phone": True, "hours_before": 3, "hours_after": 10,
+                 "feeds": []},  # [{id, name, ics_url, on}]
 }
 
 
@@ -168,7 +174,7 @@ def _write(cfg: dict) -> None:
     tmp.replace(CONFIG_FILE)
 
 
-SECRET_FIELDS = ("api_key", "token", "google_key")
+SECRET_FIELDS = ("api_key", "token", "google_key", "ics_url")
 MASK = "••••••"
 
 

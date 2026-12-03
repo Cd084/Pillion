@@ -37,8 +37,9 @@ OPTIONS_SCHEMA: dict[str, Any] = {
                 "additionalProperties": False,
             },
         },
+        "summary": {"type": "string"},
     },
-    "required": ["options"],
+    "required": ["options", "summary"],
     "additionalProperties": False,
 }
 
@@ -46,7 +47,14 @@ SYSTEM_PROMPT = """You help a motorcyclist answer text messages while riding. \
 They cannot type or speak; they will hear your options read aloud through earbuds \
 and pick one with a single tap on a small screen.
 
-Return JSON with an "options" array of exactly {count} items. Each item is either:
+Return JSON with "summary" and an "options" array of exactly {count} items.
+
+"summary": if the newest incoming message(s) since the rider last wrote are \
+long (more than about 40 words), a spoken summary of them in at most 25 words, \
+in the third person ("Sarah says the dinner moved to 7 and asks if you can bring \
+wine."). Keep names, times, places and questions. Otherwise "".
+
+Each option is either:
 - kind "reply": a message ready to send as-is, written as the rider, in the \
 rider's voice and in {language}. "text" is the full message. "label" is a very \
 short version (max 6 words) for the screen. "answers" is [].
@@ -63,6 +71,14 @@ specific: real ETAs as clock times like "about 6:15", "be there in 20 min".
 - Never invent facts that aren't in the context: no made-up stops (gas, shopping), \
 places, plans or times. If the ride context has no ETA, don't give a clock time. \
 If you don't know where the rider is going, ask or keep the reply vague.
+- The ride context may list calendar events around now. If the rider is moving \
+towards an upcoming event's place (rider_heading_that_way, or would_arrive close \
+to its start), they may be on their way there: offer that as one reply or ask \
+("Are you heading to the dentist?"), never as the only option, never as certain. \
+Use would_arrive / minutes_by_road for times to that place.
+- Calendar details are private. Share an event's name or place only if it suits \
+who is asking (partner, family, close friend); with work contacts or groups say \
+"at an appointment" or similar. Never reveal "Private appointment" details.
 - Keep replies short like real texts. Match the tone of the chat.
 - If the message needs no answer (e.g. "ok", a thumbs up), offer short \
 acknowledgements.
@@ -121,7 +137,7 @@ def _parse(text: str) -> dict:
                      "answers": answers if kind == "question" else []})
     if not opts:
         raise AIError("model returned no options")
-    return {"options": opts}
+    return {"options": opts, "summary": str(data.get("summary") or "").strip()}
 
 
 # A small context loads far faster than a model's default (55 s -> 9.5 s for
@@ -192,14 +208,48 @@ _DURATION = re.compile(r"\b\d+\s?(min|mins|minutes|hours?|hrs?)\b", re.I)
 
 def _drop_made_up_times(out: dict, ride: dict) -> dict:
     """Small models like to invent ETAs. With no route time in the ride
-    context, replies that promise a time or duration are dropped."""
+    context, replies that promise a time or duration are dropped. Times that
+    come from the calendar (event times, arrival at an event) are allowed, and
+    durations are allowed when there's a road time to an event."""
     if "minutes_to_home_by_road" in ride:
         return out
-    keep = [o for o in out["options"]
-            if o["kind"] == "question" or not (_CLOCK.search(o["text"]) or _DURATION.search(o["text"]))]
+    events = ride.get("calendar") or []
+    known = " ".join(f"{e.get('when', '')} {e.get('would_arrive', '')}" for e in events)
+    clocks = set().union(*(_hm(m) for m in re.findall(r"\b\d{1,2}:\d{2}\b", known)))
+    routed = any("minutes_by_road" in e for e in events)
+
+    def made_up(text: str) -> bool:
+        done = 0
+        for m in _CLOCK.finditer(text):
+            if m.start() < done:
+                continue  # "24pm" inside "6:24pm", already checked
+            # Read past the match so "at 6:24pm" is one time, not "at 6".
+            t = re.match(r"\D*\d{1,2}(?::\d{2})?\s?(?:am|pm)?", text[m.start():], re.I)
+            done = m.start() + len(t.group(0))
+            if not (_hm(t.group(0)) & clocks):
+                return True
+        return bool(_DURATION.search(text)) and not routed
+
+    keep = [o for o in out["options"] if o["kind"] == "question" or not made_up(o["text"])]
     if any(o["kind"] == "reply" for o in keep):
         out["options"] = keep
     return out
+
+
+def _hm(s: str) -> set[str]:
+    """'3:30pm', '15:30', 'at 3', '3 pm' -> the clock times it could mean
+    ({'15:30'}, {'03:00', '15:00'}), to check a reply against the calendar."""
+    m = re.search(r"(\d{1,2})(?::(\d{2}))?\s?(am|pm)?", s, re.I)
+    if not m:
+        return {s}
+    h, mi, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+    if ap == "pm" and h < 12:
+        h += 12
+    if ap == "am" and h == 12:
+        h = 0
+    if ap or h >= 12:
+        return {f"{h:02d}:{mi:02d}"}
+    return {f"{h:02d}:{mi:02d}", f"{h + 12:02d}:{mi:02d}"}
 
 
 CALLERS = {"ollama": _ollama, "anthropic": _anthropic, "openai": _openai}

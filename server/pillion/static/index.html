@@ -103,6 +103,25 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 </section>
 
 <section>
+  <h2>Calendars</h2>
+  <p class="hint">Lets replies fit what the rider has on, e.g. "on my way to the dentist" when they're riding towards it. Events are only used for replies, never shared unless it suits who's asking.</p>
+  <label class="check"><input type="checkbox" id="cal-on"> Use calendars for this rider</label>
+  <label class="check"><input type="checkbox" id="cal-phone"> The phone's own calendars (Google, Outlook app, shared…; choose which in the phone app)</label>
+  <div class="row">
+    <div><label>Look back (hours)</label><input id="cal-before" type="number" min="0" max="24"></div>
+    <div><label>Look ahead (hours)</label><input id="cal-after" type="number" min="1" max="48"></div>
+  </div>
+  <label>Calendar links (ICS), for calendars not on the phone</label>
+  <p class="hint" style="margin:0 0 6px">Google: calendar settings → "Secret address in iCal format". Outlook: Settings → Calendar → Shared calendars → Publish → ICS link. Treat these links like passwords.</p>
+  <div id="feeds"></div>
+  <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap">
+    <button class="small" onclick="addFeed()">Add a calendar link</button>
+    <button class="small" onclick="checkCalendars()">Show what the links have now</button>
+  </div>
+  <div class="out" id="cal-out"></div>
+</section>
+
+<section>
   <h2>About this rider</h2>
   <p class="hint">Helps the AI sound like them. Contact notes are matched against the sender's name.</p>
   <div class="row">
@@ -145,6 +164,12 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
     <div><label>OSRM address</label><input id="eta-osrm"></div>
     <div><label>Google API key</label><input id="eta-google" type="password"></div>
     <div><label>Time zone</label><input id="tz"></div>
+  </div>
+  <div class="row">
+    <div><label>Find calendar event places with</label><select id="geocoder">
+      <option value="osm">OpenStreetMap (free; sends the event's address to openstreetmap.org)</option>
+      <option value="google">Google (uses the Google API key)</option>
+      <option value="off">Off (no "heading to your appointment")</option></select></div>
   </div>
 </section>
 </main>
@@ -206,6 +231,11 @@ function render() {
   $("r-language").value = P.replies.language; $("r-count").value = P.replies.count;
   renderContacts();
   renderApps();
+  const C = P.calendar = Object.assign({on: true, phone: true, hours_before: 3, hours_after: 10, feeds: []}, P.calendar);
+  $("cal-on").checked = C.on; $("cal-phone").checked = C.phone;
+  $("cal-before").value = C.hours_before; $("cal-after").value = C.hours_after;
+  renderFeeds(); $("cal-out").innerHTML = "";
+  $("geocoder").value = (cfg.calendar || {}).geocoder || "osm";
   $("ha-url").value = cfg.ha.url; $("ha-token").value = cfg.ha.token;
   renderButtons();
   $("home-source").value = P.home.source; $("home-lat").value = P.home.lat ?? ""; $("home-lon").value = P.home.lon ?? "";
@@ -307,6 +337,28 @@ function toggleDay(k, d, on) {
   const r = prof().apps[k]; r.days = r.days.filter(x => x !== d); if (on) r.days.push(d); r.days.sort();
 }
 
+function renderFeeds() {
+  $("feeds").innerHTML = prof().calendar.feeds.map((f, i) => `
+    <div class="row" style="margin-bottom:6px; align-items:center">
+      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${f.on !== false ? "checked" : ""} onchange="prof().calendar.feeds[${i}].on=this.checked"></label>
+      <input placeholder="Name, e.g. Work" value="${esc(f.name)}" oninput="prof().calendar.feeds[${i}].name=this.value" style="flex:0 1 170px">
+      <input type="password" placeholder="https://… .ics" value="${esc(f.ics_url)}" oninput="prof().calendar.feeds[${i}].ics_url=this.value.trim()">
+      <button class="small" style="flex:0" onclick="prof().calendar.feeds.splice(${i},1);renderFeeds()">✕</button>
+    </div>`).join("") || '<p class="dim">No calendar links.</p>';
+}
+function addFeed() {
+  prof().calendar.feeds.push({id: Math.random().toString(36).slice(2, 9), name: "", ics_url: "", on: true}); renderFeeds();
+}
+async function checkCalendars() {
+  if (dirty()) return status("Save first", "bad", 3000);
+  $("cal-out").innerHTML = '<p class="dim">Loading…</p>';
+  try {
+    const ev = (await api(`/admin/calendar/${prof().id}`)).events;
+    $("cal-out").innerHTML = ev.length ? ev.map(e => `<div class="opt"><b>${esc(e.calendar)}</b>${esc(e.title)}<div class="dim">${esc(e.when)}${e.location ? " · " + esc(e.location) : ""}</div></div>`).join("")
+      : '<p class="dim">Nothing in the window from the links (phone calendars only show up with real messages).</p>';
+  } catch (e) { $("cal-out").innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+}
+
 function renderContacts() {
   $("contacts").innerHTML = prof().persona.contacts.map((c, i) => `
     <div class="row" style="margin-bottom:6px">
@@ -353,6 +405,9 @@ function collect() {
   P.home = {source: $("home-source").value, lat: num($("home-lat").value), lon: num($("home-lon").value)};
   cfg.eta = {provider: $("eta-provider").value, osrm_url: $("eta-osrm").value.trim(), google_key: $("eta-google").value.trim()};
   cfg.timezone = $("tz").value.trim() || "UTC";
+  cfg.calendar = {...(cfg.calendar || {}), geocoder: $("geocoder").value};
+  Object.assign(P.calendar, {on: $("cal-on").checked, phone: $("cal-phone").checked,
+    hours_before: +$("cal-before").value || 0, hours_after: +$("cal-after").value || 10});
 }
 async function save() {
   collect();
@@ -369,7 +424,8 @@ async function newToken() {
 function addProfile() {
   collect();
   cfg.profiles.push({id: "", name: "New rider", api_token: "", persona: {about: prof().persona.about, style: "", contacts: []},
-                     replies: {...prof().replies}, home: {...prof().home}, buttons: []});
+                     replies: {...prof().replies}, home: {...prof().home}, buttons: [],
+                     calendar: {on: true, phone: true, hours_before: 3, hours_after: 10, feeds: []}});
   sel = cfg.profiles.length - 1; render();
 }
 function removeProfile() {
@@ -390,6 +446,7 @@ async function runTest() {
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     $("t-out").innerHTML = `<p class="ok">${esc(r.provider)} — AI ${r.seconds}s, total ${secs}s</p>` +
       r.options.map((o, i) => `<div class="opt ${o.kind === "question" ? "q" : ""}"><b>${o.kind}</b>${esc(o.label)}<div class="dim">${esc(o.text)}${o.answers.length ? " → " + o.answers.map(esc).join(" / ") : ""}</div></div>`).join("") +
+      (r.summary ? `<p><b class="dim">SUMMARY</b> ${esc(r.summary)}</p>` : "") +
       `<p class="dim mono">${esc(JSON.stringify(r.ride))}</p>`;
   } catch (e) { $("t-out").innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
 }

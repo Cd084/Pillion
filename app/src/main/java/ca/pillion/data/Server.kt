@@ -23,6 +23,18 @@ data class Fix(val lat: Double, val lon: Double, val speed_mps: Double? = null, 
 @Serializable
 data class Answer(val question: String, val answer: String)
 
+/** One event from the phone's calendars (times in epoch ms). */
+@Serializable
+data class CalEvent(
+    val title: String,
+    val start: Long,
+    val end: Long,
+    val all_day: Boolean = false,
+    val location: String = "",
+    val calendar: String = "",
+    val private: Boolean = false,
+)
+
 @Serializable
 data class SuggestRequest(
     val app: String,
@@ -32,6 +44,7 @@ data class SuggestRequest(
     val messages: List<ChatLine>,
     val location: Fix? = null,
     val answers: List<Answer> = emptyList(),
+    val calendar: List<CalEvent> = emptyList(),
 )
 
 @Serializable
@@ -41,7 +54,9 @@ data class Option(val kind: String, val label: String, val text: String, val ans
 
 @Serializable
 data class Suggestions(val options: List<Option> = emptyList(), val provider: String? = null,
-                       val seconds: Double? = null, val error: String? = null)
+                       val seconds: Double? = null, val error: String? = null,
+                       /** Short spoken summary when the new message is long, else "". */
+                       val summary: String = "")
 
 @Serializable
 data class HaAction(val label: String, val service: String)
@@ -194,8 +209,25 @@ class Settings(context: Context) {
     var alwaysOn: Boolean
         get() = prefs.getBoolean("always_on", false)
         set(v) = prefs.edit().putBoolean("always_on", v).apply()
-    /** Read the message and options aloud. */
-    var speak: Boolean
-        get() = prefs.getBoolean("speak", true)
-        set(v) = prefs.edit().putBoolean("speak", v).apply()
+    /**
+     * How much is said out loud:
+     *  announce - "New WhatsApp message from Sarah", then the rider taps Read / Summary
+     *  all      - read the message and the options straight away
+     *  off      - nothing
+     */
+    var speechMode: String
+        get() = prefs.getString("speech_mode", null) ?: if (prefs.getBoolean("speak", true)) "announce" else "off"
+        set(v) = prefs.edit().putString("speech_mode", v).apply()
+    val speak: Boolean get() = speechMode != "off"
+    /** Text-to-speech voice name ("" = the phone's default) and speed (1.0 = normal). */
+    var voice: String
+        get() = prefs.getString("voice", "") ?: ""
+        set(v) = prefs.edit().putString("voice", v).apply()
+    var speechRate: Float
+        get() = prefs.getFloat("speech_rate", 1.0f)
+        set(v) = prefs.edit().putFloat("speech_rate", v).apply()
+    /** Phone calendars the rider has unticked. */
+    var hiddenCalendars: Set<Long>
+        get() = prefs.getStringSet("hidden_calendars", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()
+        set(v) = prefs.edit().putStringSet("hidden_calendars", v.map { it.toString() }.toSet()).apply()
 }

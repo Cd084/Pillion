@@ -6,14 +6,34 @@ microphone. Built for motorcycles, and works in a car too.
 When a message arrives in one of the rider's switched-on apps while Android Auto
 is connected:
 
-1. The phone sends the chat thread and your GPS fix to your **Pillion server** at home.
-2. The server adds ride context (moving? heading home? ETA by road? at a Home
-   Assistant zone?) and asks an AI for a few reply options. Some options can be
-   questions back to you, like "Are you going to Sarah's first?".
-3. The phone **reads the message and the options aloud** through your earbuds
-   and puts an alert on the Android Auto screen.
+1. You hear **"New WhatsApp message from Sarah"** in your earbuds, and the car
+   screen shows big **Read it** / **Reply** buttons. For a long message you get
+   **Summary** / **Read all**; after the summary you're asked if you want it all.
+2. Meanwhile the phone sends the chat thread, your GPS fix and what's in your
+   calendar to your **Pillion server** at home. The server adds ride context
+   (moving? heading home? ETA by road? heading towards an upcoming appointment?)
+   and asks an AI for a few reply options, plus a summary if the message is long.
+   Some options can be questions back to you, like "Are you going to Sarah's first?".
+3. After the message is read, the options are read out.
 4. You tap an option, then **YES** or **NO**. The reply is sent through the
    messaging app's own notification reply, the same way a smartwatch replies.
+
+The phone app can switch to the old "read everything straight away" or to
+silent, and has a choice of voice and speed.
+
+### Calendars
+
+Replies can use what the rider has on: "On my way to the dentist, there about
+5:45" when they're riding towards an appointment's address. The AI offers it as
+one option, never as fact, and keeps details to people it suits (work chats get
+"at an appointment"); events marked private are never described.
+
+- **The phone's calendars**: anything syncing to the phone (Google, Outlook
+  app, shared calendars). Untick ones you don't want in the phone app.
+- **Calendar links (ICS)** on the server's web page for anything not on the
+  phone: a Google calendar's secret iCal address, a published Outlook calendar.
+- Event addresses are turned into map points with OpenStreetMap (free; the
+  address is sent to openstreetmap.org) or Google, or this can be turned off.
 
 ### Which apps, and when
 

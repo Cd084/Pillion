@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import ai, config, ha, ride
+from . import agenda, ai, config, ha, ride
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("pillion")
@@ -203,7 +203,7 @@ async def suggest(body: dict, auth: tuple = Depends(phone_auth)):
     cfg, prof = auth
     body = dict(body)
     body["messages"] = remember_and_merge(prof["id"], body)
-    ride_info = await ride.describe(cfg, prof, body.get("location"))
+    ride_info = await _context(cfg, prof, body.get("location"), body.get("calendar"))
     try:
         result = await ai.suggest(cfg, prof, body, ride_info)
     except ai.AIError as e:
@@ -246,7 +246,22 @@ async def warm(auth: tuple = Depends(phone_auth)):
     """Android Auto just connected: load the Ollama model now so the first
     message doesn't wait for it."""
     asyncio.create_task(ai.warm(auth[0]))
+    asyncio.create_task(agenda.prefetch(auth[0]))  # calendars too
     return {"ok": True}
+
+
+async def _context(cfg: dict, prof: dict, loc: dict | None, phone_events: list | None) -> dict:
+    """Ride context plus calendar, looked up side by side."""
+    async def cal():
+        try:
+            return await agenda.context(cfg, prof, phone_events, loc, ride.zone(cfg))
+        except Exception as e:  # a broken calendar must never stop a reply
+            log.warning("calendar context failed: %r", e)
+            return []
+    info, events = await asyncio.gather(ride.describe(cfg, prof, loc), cal())
+    if events:
+        info["calendar"] = events
+    return info
 
 
 @app.post("/api/sent")
@@ -353,6 +368,16 @@ async def forget_device(profile_id: str, device_id: str, _: dict = Depends(admin
     return {"ok": True}
 
 
+@app.get("/admin/calendar/{profile_id}")
+async def calendar_preview(profile_id: str, cfg: dict = Depends(admin_auth)):
+    """What the rider's calendar links show right now (phone calendars only
+    arrive with real messages)."""
+    prof = next((p for p in cfg["profiles"] if p["id"] == profile_id), None)
+    if not prof:
+        raise HTTPException(404, "no such rider")
+    return {"events": await agenda.preview(cfg, prof)}
+
+
 @app.get("/admin/entities")
 async def entities(cfg: dict = Depends(admin_auth)):
     try:
@@ -374,7 +399,7 @@ async def test(body: dict, cfg: dict = Depends(admin_auth)):
         "messages": [{"sender": sender, "text": body.get("text") or "when will you be home?"}],
         "answers": body.get("answers", []),
     }
-    ride_info = await ride.describe(cfg, prof, body.get("location"))
+    ride_info = await _context(cfg, prof, body.get("location"), body.get("calendar"))
     try:
         result = await ai.suggest(cfg, prof, req, ride_info, body.get("provider") or None)
     except ai.AIError as e:

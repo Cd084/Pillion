@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.car.app.connection.CarConnection
 import ca.pillion.data.AppRules
 import ca.pillion.data.ChatLine
+import ca.pillion.data.PhoneCalendar
 import ca.pillion.data.Server
 import ca.pillion.data.Settings
 import ca.pillion.messages.Conversation
@@ -24,6 +25,7 @@ class App : Application() {
     lateinit var settings: Settings
     lateinit var server: Server
     lateinit var rules: AppRules
+    lateinit var calendar: PhoneCalendar
     lateinit var inbox: Inbox
     lateinit var speaker: Speaker
     lateinit var location: LocationTracker
@@ -41,7 +43,8 @@ class App : Application() {
         server = Server(settings)
         rules = AppRules(this)
         server.onRules = rules::update
-        speaker = Speaker(this)
+        speaker = Speaker(this, settings)
+        calendar = PhoneCalendar(this)
         location = LocationTracker(this)
         notifier = Notifier(this)
         inbox = Inbox(this, scope)

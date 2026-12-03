@@ -32,28 +32,34 @@ class PillionSession : Session() {
 
     override fun onCreateScreen(intent: Intent): Screen {
         app.updateRiding()
-        // When options are ready while the rider is on our home or message
-        // list, jump straight to them: one less tap.
+        // While the rider is on our home or message list, jump straight to a
+        // new message (or, in "read everything" mode, to its options): one less tap.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    app.inbox.arrived.collect { id ->
+                        if (app.settings.speechMode != "all" && idle()) screens.push(NewMessageScreen(carContext, id))
+                    }
+                }
                 app.inbox.ready.collect { id ->
-                    val top = screens.top
-                    if (top is HomeScreen || top is MessagesScreen) screens.push(OptionsScreen(carContext, id))
+                    if (app.settings.speechMode == "all" && idle()) screens.push(OptionsScreen(carContext, id))
                 }
             }
         }
         val home = HomeScreen(carContext)
         val id = conversationId(intent) ?: return home
         screens.push(home)
-        return OptionsScreen(carContext, id)
+        return home.screenFor(id)
     }
+
+    private fun idle() = screens.top.let { it is HomeScreen || it is MessagesScreen }
 
     override fun onNewIntent(intent: Intent) {
         val id = conversationId(intent) ?: return
         val top = screens.top
-        if (top is OptionsScreen && top.id == id) return
+        if ((top is OptionsScreen && top.id == id) || (top is NewMessageScreen && top.id == id)) return
         screens.popToRoot()
-        screens.push(OptionsScreen(carContext, id))
+        screens.push(screens.top.screenFor(id))
     }
 
     private fun conversationId(intent: Intent): String? =

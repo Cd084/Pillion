@@ -82,12 +82,15 @@ async def _route_minutes(cfg: dict, lat, lon, hlat, hlon) -> float | None:
     return None
 
 
-async def describe(cfg: dict, prof: dict, loc: dict | None) -> dict:
+def zone(cfg: dict) -> ZoneInfo:
     try:
-        tz = ZoneInfo(cfg.get("timezone") or "UTC")
+        return ZoneInfo(cfg.get("timezone") or "UTC")
     except Exception:
-        tz = ZoneInfo("UTC")
-    now = datetime.now(tz)
+        return ZoneInfo("UTC")
+
+
+async def describe(cfg: dict, prof: dict, loc: dict | None) -> dict:
+    now = datetime.now(zone(cfg))
     ride: dict = {"local_time": now.strftime("%A %H:%M")}
     if not loc or loc.get("lat") is None:
         ride["location"] = "unknown (no GPS fix)"

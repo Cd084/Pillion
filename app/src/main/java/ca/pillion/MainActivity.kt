@@ -9,7 +9,9 @@ import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +39,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +56,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import ca.pillion.messages.MessageListener
 import ca.pillion.messages.Phase
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Phone screen: connect to the server, grant permissions, try it out. */
 class MainActivity : ComponentActivity() {
@@ -80,7 +89,11 @@ class MainActivity : ComponentActivity() {
         var cfSecret by remember { mutableStateOf(s.cfClientSecret) }
         var check by remember { mutableStateOf("") }
         var alwaysOn by remember { mutableStateOf(s.alwaysOn) }
-        var speak by remember { mutableStateOf(s.speak) }
+        var mode by remember { mutableStateOf(s.speechMode) }
+        var voice by remember { mutableStateOf(s.voice) }
+        var rate by remember { mutableFloatStateOf(s.speechRate) }
+        var hidden by remember { mutableStateOf(s.hiddenCalendars) }
+        val ttsReady by app.speaker.ready.collectAsState()
         val car by app.carConnected.collectAsState()
         val inbox by app.inbox.items.collectAsState()
         val rules by app.rules.rules.collectAsState()
@@ -130,6 +143,9 @@ class MainActivity : ComponentActivity() {
                 Need("Show alerts on the car screen", granted(Manifest.permission.POST_NOTIFICATIONS)) {
                     askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                 }
+                Need("Calendars (so replies know what you have on)", granted(Manifest.permission.READ_CALENDAR)) {
+                    askPermissions.launch(arrayOf(Manifest.permission.READ_CALENDAR))
+                }
                 Need("Location (for arrival times)", granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
                     askPermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                 }
@@ -142,7 +158,17 @@ class MainActivity : ComponentActivity() {
 
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Options", style = MaterialTheme.typography.titleMedium)
-                Toggle("Read messages and replies aloud", speak) { speak = it; s.speak = it }
+                Text("When a message arrives", color = Color.Gray)
+                listOf(
+                    "announce" to "Say who it's from, then I tap Read or Summary",
+                    "all" to "Read the message and replies straight away",
+                    "off" to "Say nothing",
+                ).forEach { (k, label) ->
+                    Row(Modifier.fillMaxWidth().clickable { mode = k; s.speechMode = k }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(mode == k, { mode = k; s.speechMode = k })
+                        Text(label)
+                    }
+                }
                 Toggle("Work without Android Auto (for testing)", alwaysOn) { alwaysOn = it; s.alwaysOn = it; app.updateRiding() }
                 OutlinedButton({ app.simulate() }) { Text("Try a pretend message") }
             } }
@@ -165,6 +191,54 @@ class MainActivity : ComponentActivity() {
                 }
                 if (appsMsg.isNotEmpty()) Text(appsMsg, color = Color(0xFFFF6B6B))
             } }
+
+            Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Voice", style = MaterialTheme.typography.titleMedium)
+                val voices = remember(ttsReady) { app.speaker.voices() }
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton({ open = true }, Modifier.fillMaxWidth()) {
+                        Text(voices.firstOrNull { it.name == voice }?.let(Speaker::label) ?: "Phone's default voice")
+                    }
+                    DropdownMenu(open, { open = false }) {
+                        DropdownMenuItem({ Text("Phone's default voice") }, { voice = ""; s.voice = ""; app.speaker.applyVoice(); open = false })
+                        voices.forEach { v ->
+                            DropdownMenuItem({ Text(Speaker.label(v)) }, {
+                                voice = v.name; s.voice = v.name; app.speaker.applyVoice(); open = false
+                                app.speaker.say("New WhatsApp message from Sarah.")
+                            })
+                        }
+                    }
+                }
+                Text("Speed: ${"%.1f".format(rate)}×", color = Color.Gray)
+                Slider(rate, { rate = (it * 10).roundToInt() / 10f }, valueRange = 0.6f..1.8f,
+                    onValueChangeFinished = { s.speechRate = rate; app.speaker.applyVoice() })
+                OutlinedButton({ app.speaker.say("New long WhatsApp message from Sarah. Summary: dinner moved to our place, can you grab ice on the way home?") }) {
+                    Text("Test voice")
+                }
+                Text("More voices: install another text-to-speech engine or voice pack in Android settings, then pick it here.",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            } }
+
+            if (granted(Manifest.permission.READ_CALENDAR)) {
+                val cals = remember(refresh) { app.calendar.calendars() }
+                if (cals.isNotEmpty()) Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Calendars", style = MaterialTheme.typography.titleMedium)
+                    Text("Events from ticked calendars go with each message, so replies can fit what you have on. More calendars (e.g. work Outlook) can be linked on the server's web page.",
+                        color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                    cals.forEach { c ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(c.id !in hidden, { on ->
+                                hidden = if (on) hidden - c.id else hidden + c.id; s.hiddenCalendars = hidden
+                            })
+                            Column {
+                                Text(c.name)
+                                if (c.account.isNotBlank() && c.account != c.name) Text(c.account, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                } }
+            }
 
             if (inbox.isNotEmpty()) Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Waiting", style = MaterialTheme.typography.titleMedium)

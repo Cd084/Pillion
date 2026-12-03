@@ -34,6 +34,11 @@ private fun Screen.listLimit(fallback: Int = 6): Int =
         carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
     else fallback
 
+/** Where tapping a message goes: the Read / Reply choice, or (in "read
+ *  everything" mode) straight to the options. */
+fun Screen.screenFor(id: String): Screen =
+    if (app.settings.speechMode == "all") OptionsScreen(carContext, id) else NewMessageScreen(carContext, id)
+
 private fun Screen.redrawWhenInboxChanges() {
     lifecycleScope.launch {
         repeatOnLifecycle(Lifecycle.State.STARTED) { app.inbox.items.collect { invalidate() } }
@@ -78,7 +83,7 @@ class HomeScreen(ctx: CarContext) : Screen(ctx) {
                 .setImage(carContext.icon(R.drawable.ic_chat))
                 .setOnClickListener {
                     val list = app.inbox.items.value
-                    if (list.size == 1) screenManager.push(OptionsScreen(carContext, list[0].id))
+                    if (list.size == 1) screenManager.push(screenFor(list[0].id))
                     else screenManager.push(MessagesScreen(carContext))
                 }
                 .build()
@@ -203,7 +208,7 @@ class MessagesScreen(ctx: CarContext) : Screen(ctx) {
                 Row.Builder()
                     .setTitle("${c.sender} · ${c.app}")
                     .addText(c.latest)
-                    .setOnClickListener { screenManager.push(OptionsScreen(carContext, c.id)) }
+                    .setOnClickListener { screenManager.push(screenFor(c.id)) }
                     .build()
             )
         }
@@ -215,9 +220,127 @@ class MessagesScreen(ctx: CarContext) : Screen(ctx) {
     }
 }
 
-/** The reply options for one conversation. */
-class OptionsScreen(ctx: CarContext, val id: String) : Screen(ctx) {
-    init { redrawWhenInboxChanges() }
+/**
+ * A message just came in: big buttons to hear it (or a summary, if it's long)
+ * or go straight to replying. Nothing is read out until the rider asks.
+ */
+class NewMessageScreen(ctx: CarContext, val id: String) : Screen(ctx) {
+    private enum class Stage { ASK, WAITING_FOR_SUMMARY, SUMMARY }
+    private var stage = Stage.ASK
+
+    init {
+        redrawWhenInboxChanges()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.inbox.items.collect {
+                    val c = app.inbox.get(id)
+                    if (stage == Stage.WAITING_FOR_SUMMARY && c != null && c.phase != Phase.THINKING) summaryNow()
+                }
+            }
+        }
+    }
+
+    override fun onGetTemplate(): Template {
+        val c = app.inbox.get(id)
+            ?: return MessageTemplate.Builder("This message has been dealt with.")
+                .setTitle("Done").setHeaderAction(Action.BACK).build()
+        val body = when (stage) {
+            Stage.ASK -> if (c.isLong) "Long message, ${c.words} words\n\n${c.newText.take(160)}…" else c.newText
+            Stage.WAITING_FOR_SUMMARY -> "Getting the summary…"
+            Stage.SUMMARY -> c.summary
+        }
+        val strip = ActionStrip.Builder()
+        val buttons = when {
+            stage == Stage.ASK && c.isLong -> {
+                strip.addAction(Action.Builder().setTitle("Reply").setOnClickListener { reply() }.build())
+                listOf(big("Summary") { summary() }, big("Read all", primary = false) { readAll() })
+            }
+            stage == Stage.ASK -> listOf(big("Read it") { readAll() }, big("Reply", primary = false) { reply() })
+            else -> listOf(big("Read all") { readAll() }, big("Reply", primary = false) { reply() })
+        }
+        strip.addAction(Action.Builder().setTitle("Skip").setOnClickListener { skip() }.build())
+        val t = MessageTemplate.Builder(body.ifBlank { "(no text)" })
+            .setTitle("${c.from} · ${c.app}")
+            .setHeaderAction(Action.BACK)
+            .setActionStrip(strip.build())
+        buttons.forEach { t.addAction(it) }
+        return t.build()
+    }
+
+    private fun big(title: String, primary: Boolean = true, onClick: () -> Unit): Action {
+        val a = Action.Builder().setTitle(title).setOnClickListener(onClick)
+        if (primary && carContext.carAppApiLevel >= 4) a.setFlags(Action.FLAG_PRIMARY)
+        return a.build()
+    }
+
+    /** Hear the whole message, then the options. */
+    private fun readAll() {
+        val c = app.inbox.get(id) ?: return
+        app.speaker.stop()
+        screenManager.pop()
+        screenManager.push(OptionsScreen(carContext, id, intro = Speech.message(c), speakFirst = true))
+    }
+
+    /** Straight to the options (read out, but not the message). */
+    private fun reply() {
+        app.speaker.stop()
+        screenManager.pop()
+        screenManager.push(OptionsScreen(carContext, id, speakFirst = true))
+    }
+
+    private fun summary() {
+        val c = app.inbox.get(id) ?: return
+        if (c.phase == Phase.THINKING) {
+            // The summary comes with the reply options; usually only seconds away.
+            stage = Stage.WAITING_FOR_SUMMARY
+            if (app.settings.speak) app.speaker.say("Getting the summary.")
+            invalidate()
+        } else summaryNow()
+    }
+
+    private fun summaryNow() {
+        val c = app.inbox.get(id) ?: return
+        if (c.summary.isBlank()) { readAll(); return } // AI gave none (or failed): read it all
+        stage = Stage.SUMMARY
+        if (app.settings.speak) app.speaker.say(Speech.summary(c))
+        invalidate()
+    }
+
+    private fun skip() {
+        app.speaker.stop()
+        app.inbox.dismiss(id)
+        screenManager.pop()
+    }
+}
+
+/**
+ * The reply options for one conversation. [intro] (e.g. the message) is said
+ * first; the options are read out as soon as they're ready, and again whenever
+ * new ones arrive (after "Other options" or answering a question).
+ */
+class OptionsScreen(
+    ctx: CarContext,
+    val id: String,
+    private val intro: String? = null,
+    speakFirst: Boolean = false,
+) : Screen(ctx) {
+    private var spokenSeq = if (speakFirst) -1 else app.inbox.get(id)?.seq ?: -1
+
+    init {
+        redrawWhenInboxChanges()
+        if (intro != null && app.settings.speak) app.speaker.say(intro)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.inbox.items.collect {
+                    val c = app.inbox.get(id) ?: return@collect
+                    // In "read everything" mode the inbox already speaks them.
+                    if (c.phase == Phase.THINKING || c.seq <= spokenSeq || app.settings.speechMode != "announce") return@collect
+                    spokenSeq = c.seq
+                    app.speaker.say(Speech.options(c), add = true)
+                }
+            }
+        }
+    }
 
     override fun onGetTemplate(): Template {
         val c = app.inbox.get(id)
