@@ -1,6 +1,8 @@
 package ca.pillion.data
 
 import android.content.Context
+import android.os.Build
+import ca.pillion.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -72,6 +74,13 @@ fun isLocal(host: String): Boolean {
 
 /** The Pillion home server: AI replies and Home Assistant buttons. */
 class Server(private val settings: Settings) {
+    /** What the phone is doing, reported to the server: car, testing or idle. */
+    @Volatile var mode: String = "idle"
+    // "Google Pixel 9", "Samsung SM-S928W" (skip the maker if the model already starts with it)
+    private val deviceName = ascii(
+        if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
+        else "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}")
+
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -89,6 +98,11 @@ class Server(private val settings: Settings) {
             val req = Request.Builder()
                 .url(base + path)
                 .header("Authorization", "Bearer ${settings.token}")
+                // Lets the server list this phone and show whether it's online.
+                .header("X-Pillion-Device", settings.deviceId)
+                .header("X-Pillion-Device-Name", deviceName)
+                .header("X-Pillion-Version", BuildConfig.VERSION_NAME)
+                .header("X-Pillion-Mode", mode)
                 .apply {
                     // Cloudflare Access service token: Cloudflare turns away
                     // anything without it before it reaches the home network.
@@ -119,6 +133,9 @@ class Server(private val settings: Settings) {
 
     suspend fun warm() { runCatching { call("POST", "/api/warm") } }
 
+    /** Heartbeat: "I'm still here" (or, with mode idle, "I've stopped"). */
+    suspend fun ping() { runCatching { call("POST", "/api/ping") } }
+
     suspend fun suggest(req: SuggestRequest): Suggestions =
         json.decodeFromString(call("POST", "/api/suggest", json.encodeToString(SuggestRequest.serializer(), req)))
 
@@ -134,6 +151,9 @@ class Server(private val settings: Settings) {
             call("POST", "/api/buttons/${button.id}", json.encodeToString(Press.serializer(), Press(button.action?.service)))).button
 }
 
+/** Header values must be printable ASCII. */
+private fun ascii(s: String) = s.filter { it.code in 32..126 }.trim().ifEmpty { "Phone" }.take(80)
+
 /** What the phone remembers: just where the server is and the key. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("pillion", Context.MODE_PRIVATE)
@@ -143,6 +163,10 @@ class Settings(context: Context) {
     var token: String
         get() = prefs.getString("token", "") ?: ""
         set(v) = prefs.edit().putString("token", v.trim()).apply()
+    /** A random id for this install, so the server can tell phones apart. */
+    val deviceId: String
+        get() = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString()
+            .also { prefs.edit().putString("device_id", it).apply() }
     /** Cloudflare Access service token (optional). */
     var cfClientId: String
         get() = prefs.getString("cf_id", "") ?: ""

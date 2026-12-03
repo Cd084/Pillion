@@ -25,6 +25,10 @@ button.small { padding:4px 10px; font-size:13px; }
 .badge { font-size:12px; padding:2px 8px; border-radius:99px; background:#2a313b; color:var(--dim); }
 .badge.on { background:var(--accent); color:#111; }
 code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; word-break:break-all; }
+.savebar { transition: transform .15s; } .savebar.hidden { transform: translateY(110%); }
+.dev { display:flex; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin:6px 0; }
+.dev .grow { flex:1; } .dot { width:10px; height:10px; border-radius:50%; background:#4a525e; flex:0 0 auto; }
+.dot.on { background:var(--ok); box-shadow:0 0 6px var(--ok); }
 .savebar { position:fixed; bottom:0; left:0; right:0; background:#0d1014ee; border-top:1px solid var(--line); padding:12px 16px; display:flex; justify-content:center; gap:12px; align-items:center; }
 .out { margin-top:10px; } .opt { padding:8px 10px; border-left:3px solid var(--accent); background:#0d1014; border-radius:6px; margin:6px 0; }
 .opt.q { border-color:#6aa9ff; } .opt b { color:var(--dim); font-weight:500; font-size:12px; text-transform:uppercase; margin-right:6px; }
@@ -45,7 +49,9 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
       <button class="small" onclick="removeProfile()">Remove</button></div>
   </div>
   <label>Phone key for this rider. Enter it in the Pillion phone app with the server's address.</label>
-  <div class="row"><div class="mono" id="token"></div><div style="flex:0"><button class="small" onclick="newToken()">Make a new key</button></div></div>
+  <div class="row"><div class="mono" id="token"></div><div style="flex:0; white-space:nowrap"><button class="small" onclick="newToken()">Make a new key</button></div></div>
+  <label>Phones using this key</label>
+  <div id="devices"><p class="dim">Loading…</p></div>
 </section>
 
 <section>
@@ -130,14 +136,33 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 </section>
 </main>
 
-<div class="savebar"><span id="status" class="dim"></span><button class="primary" onclick="save()">Save</button></div>
+<div class="savebar hidden" id="savebar"><span id="status" class="dim"></span><button class="primary" id="save-btn" onclick="save()">Save</button></div>
 
 <script>
-let cfg = null, presets = {}, entities = [], sel = 0;
+let cfg = null, presets = {}, entities = [], sel = 0, devs = {}, clean = "", toastTimer = null;
 const prof = () => cfg.profiles[sel];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const status = (t, cls="dim") => { $("status").className = cls; $("status").textContent = t; };
+// The save bar shows only when something changed (or to show a message).
+const status = (t, cls="dim", ms=0) => {
+  $("status").className = cls; $("status").textContent = t;
+  clearTimeout(toastTimer); if (ms) toastTimer = setTimeout(() => { $("status").textContent = ""; updateBar(); }, ms);
+  updateBar();
+};
+// Stable JSON (sorted keys, phone keys left out: those change server-side).
+const stable = v => JSON.stringify(v, (k, x) => k === "api_token" ? undefined :
+  (x && typeof x === "object" && !Array.isArray(x)) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
+const dirty = () => { if (!cfg) return false; collect(); return stable(cfg) !== clean; };
+function updateBar() {
+  const d = dirty();
+  $("save-btn").style.display = d ? "" : "none";
+  if (d && !$("status").textContent) $("status").textContent = "Unsaved changes";
+  if (!d && $("status").textContent === "Unsaved changes") $("status").textContent = "";
+  $("savebar").classList.toggle("hidden", !d && !$("status").textContent);
+}
+// Any edit, add or remove anywhere on the page: re-check after its handler ran.
+for (const ev of ["input", "change", "click"]) document.addEventListener(ev, () => setTimeout(updateBar), true);
+window.addEventListener("beforeunload", e => { if (dirty()) { e.preventDefault(); e.returnValue = ""; } });
 
 async function api(path, opts={}) {
   const r = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
@@ -150,7 +175,7 @@ async function load() {
   const j = await api("/admin/config");
   cfg = j.config; presets = j.presets; if (sel >= cfg.profiles.length) sel = 0;
   $("preset").innerHTML = Object.keys(presets).map(k => `<option value="${k}">${presetName(k)}</option>`).join("");
-  render();
+  render(); collect(); clean = stable(cfg); updateBar();
 }
 function presetName(k) {
   return {ollama:"Ollama (your own server)", anthropic:"Claude (Anthropic API)", github:"GitHub Models (Copilot-style, GitHub token)",
@@ -172,7 +197,41 @@ function render() {
   $("home-source").value = P.home.source; $("home-lat").value = P.home.lat ?? ""; $("home-lon").value = P.home.lon ?? "";
   $("eta-provider").value = cfg.eta.provider; $("eta-osrm").value = cfg.eta.osrm_url; $("eta-google").value = cfg.eta.google_key;
   $("tz").value = cfg.timezone;
+  renderDevices();
 }
+
+// ---- phones and whether they're online
+function ago(s) {
+  if (s < 90) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 172800) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
+}
+const modeText = {car: "in the car", testing: "testing at home", idle: "Android Auto off"};
+function renderDevices() {
+  cfg.profiles.forEach((p, i) => {
+    const on = (devs[p.id] || []).some(d => d.online), o = $("profile").options[i];
+    if (o) o.textContent = (on ? "● " : "") + (p.name || "Rider " + (i + 1)) + (on ? " (online)" : "");
+  });
+  const list = devs[prof().id];
+  if (!prof().id) { $("devices").innerHTML = '<p class="dim">Save to make this rider a key.</p>'; return; }
+  if (!list) { $("devices").innerHTML = '<p class="dim">Loading…</p>'; return; }
+  $("devices").innerHTML = list.map(d => `
+    <div class="dev"><span class="dot ${d.online ? "on" : ""}"></span>
+      <div class="grow"><b>${esc(d.name)}</b> <span class="dim">${d.version ? "v" + esc(d.version) : ""}</span><br>
+        <span class="${d.online ? "ok" : "dim"}">${d.online ? "Online, " + (modeText[d.mode] || d.mode) : "Last seen " + ago(d.ago) + (d.mode === "idle" ? " (Android Auto off)" : "")}</span>
+        <span class="dim"> · ${esc(d.ip)} · first seen ${new Date(d.first_seen * 1000).toLocaleDateString()}</span></div>
+      <button class="small" onclick="forgetDevice('${esc(d.id)}')">Forget</button></div>`).join("")
+    || '<p class="dim">No phone has connected with this key yet.</p>';
+}
+async function loadDevices() {
+  try { devs = (await api("/admin/devices")).devices; renderDevices(); } catch (e) { /* page still works */ }
+}
+async function forgetDevice(id) {
+  if (!confirm("Forget this phone? It is listed again the next time it connects. To lock it out, make a new key.")) return;
+  await api(`/admin/devices/${prof().id}/${encodeURIComponent(id)}`, {method: "DELETE"}); loadDevices();
+}
+setInterval(loadDevices, 15000);
 
 function renderProviders() {
   const ps = cfg.ai.providers;
@@ -259,7 +318,7 @@ function collect() {
 }
 async function save() {
   collect();
-  try { await api("/admin/config", {method: "PUT", body: JSON.stringify(cfg)}); status("Saved", "ok"); await load(); }
+  try { await api("/admin/config", {method: "PUT", body: JSON.stringify(cfg)}); await load(); status("Saved", "ok", 2500); loadDevices(); }
   catch (e) { status("Not saved: " + e.message, "bad"); }
 }
 async function newToken() {
@@ -296,7 +355,7 @@ async function runTest() {
   } catch (e) { $("t-out").innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
 }
 
-load().catch(e => status("Could not load settings: " + e.message, "bad"));
+load().then(loadDevices).catch(e => status("Could not load settings: " + e.message, "bad"));
 </script>
 </body>
 </html>

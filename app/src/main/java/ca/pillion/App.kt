@@ -11,6 +11,9 @@ import ca.pillion.messages.Inbox
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -49,12 +52,25 @@ class App : Application() {
         updateRiding()
     }
 
+    private var heartbeat: Job? = null
+
     fun updateRiding() {
+        server.mode = when {
+            _carConnected.value -> "car"
+            settings.alwaysOn -> "testing"
+            else -> "idle"
+        }
+        heartbeat?.cancel()
         if (active) {
             location.start()
             scope.launch { server.warm() } // load the AI model before the first message
+            // Check in every minute so the server's settings page shows "online".
+            heartbeat = scope.launch {
+                while (isActive) { delay(60_000); server.ping() }
+            }
         } else {
             location.stop()
+            scope.launch { server.ping() } // tell the server we've stopped
         }
     }
 

@@ -60,6 +60,7 @@ def phone_auth(request: Request) -> tuple[dict, dict]:
         _failures[ip].append(time.time())
         log.warning("bad phone key from %s", ip)
         raise HTTPException(401, "bad key")
+    _seen(prof["id"], request, ip)
     return cfg, prof
 
 
@@ -132,6 +133,55 @@ def record_sent(profile_id: str, app_name: str, conversation: str, text: str) ->
                   (profile_id, f"{app_name}|{conversation}", "me", 1, text, int(time.time() * 1000)))
 
 
+# ---------------------------------------------------------------- devices
+# Each phone sends a random id, its model, the app version and what it is
+# doing (car / testing / idle). While active it checks in every minute, so
+# "seen in the last ONLINE_S seconds and not idle" means online.
+
+ONLINE_S = 150
+
+
+def _hdr(request: Request, name: str, limit: int = 80) -> str:
+    v = request.headers.get(name, "")
+    return "".join(ch for ch in v if ch.isprintable())[:limit].strip()
+
+
+def _devices_db() -> sqlite3.Connection:
+    c = _db()
+    c.execute("""CREATE TABLE IF NOT EXISTS device (
+        profile TEXT, id TEXT, name TEXT, version TEXT, mode TEXT, ip TEXT,
+        first_seen INTEGER, last_seen INTEGER, PRIMARY KEY (profile, id))""")
+    return c
+
+
+def _seen(profile_id: str, request: Request, ip: str) -> None:
+    dev = _hdr(request, "x-pillion-device", 64) or "unknown"
+    name = _hdr(request, "x-pillion-device-name") or ("Pillion app 0.1.0 or older" if dev == "unknown" else "Phone")
+    now = int(time.time())
+    try:
+        with _devices_db() as c:
+            c.execute("""INSERT INTO device VALUES (?,?,?,?,?,?,?,?)
+                ON CONFLICT(profile, id) DO UPDATE SET name=excluded.name, version=excluded.version,
+                mode=excluded.mode, ip=excluded.ip, last_seen=excluded.last_seen""",
+                      (profile_id, dev, name, _hdr(request, "x-pillion-version", 20),
+                       _hdr(request, "x-pillion-mode", 10) or "?", ip, now, now))
+    except Exception as e:  # never fail a phone request over bookkeeping
+        log.warning("device record failed: %r", e)
+
+
+def _device_rows() -> dict[str, list[dict]]:
+    now = int(time.time())
+    with _devices_db() as c:
+        rows = c.execute("SELECT profile, id, name, version, mode, ip, first_seen, last_seen FROM device "
+                         "ORDER BY last_seen DESC").fetchall()
+    out: dict[str, list[dict]] = defaultdict(list)
+    for prof, dev, name, ver, mode, ip, first, last in rows:
+        out[prof].append({"id": dev, "name": name, "version": ver, "mode": mode, "ip": ip,
+                          "first_seen": first, "last_seen": last, "ago": now - last,
+                          "online": now - last < ONLINE_S and mode in ("car", "testing")})
+    return out
+
+
 # ---------------------------------------------------------------- phone API
 
 @app.get("/api/health")
@@ -162,6 +212,13 @@ async def suggest(body: dict, auth: tuple = Depends(phone_auth)):
     result["ride"] = ride_info
     log.info("suggest for %s via %s in %ss", prof["name"], result.get("provider"), result.get("seconds"))
     return result
+
+
+@app.post("/api/ping")
+async def ping(_: tuple = Depends(phone_auth)):
+    """Heartbeat while Android Auto is connected (or testing). Recording
+    happens in phone_auth."""
+    return {"ok": True}
 
 
 @app.post("/api/warm")
@@ -254,6 +311,19 @@ async def new_key(profile_id: str, cfg: dict = Depends(admin_auth)):
     prof["api_token"] = secrets.token_urlsafe(32)
     config.save(cfg)
     return {"api_token": prof["api_token"]}
+
+
+@app.get("/admin/devices")
+async def devices(cfg: dict = Depends(admin_auth)):
+    rows = _device_rows()
+    return {"devices": {p["id"]: rows.get(p["id"], []) for p in cfg["profiles"]}, "online_s": ONLINE_S}
+
+
+@app.delete("/admin/devices/{profile_id}/{device_id}")
+async def forget_device(profile_id: str, device_id: str, _: dict = Depends(admin_auth)):
+    with _devices_db() as c:
+        c.execute("DELETE FROM device WHERE profile=? AND id=?", (profile_id, device_id))
+    return {"ok": True}
 
 
 @app.get("/admin/entities")
