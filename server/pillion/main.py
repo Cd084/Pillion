@@ -93,7 +93,7 @@ async def security_headers(request: Request, call_next):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
-    resp.headers["Cache-Control"] = "no-store"
+    resp.headers.setdefault("Cache-Control", "no-store")  # the favicon sets its own
     return resp
 
 
@@ -311,6 +311,14 @@ async def press(button_id: str, body: dict | None = None, auth: tuple = Depends(
 @app.get("/")
 async def index(_: dict = Depends(admin_auth)):
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/favicon.svg", include_in_schema=False)
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    # No login needed: it's just the icon, and browsers fetch it without asking.
+    return FileResponse(STATIC / "favicon.svg", media_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/admin/config")
