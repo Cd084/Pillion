@@ -1,0 +1,250 @@
+package ca.pillion.car
+
+import androidx.car.app.CarContext
+import androidx.car.app.Screen
+import androidx.car.app.constraints.ConstraintManager
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridTemplate
+import androidx.car.app.model.ItemList
+import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.MessageTemplate
+import androidx.car.app.model.Row
+import androidx.car.app.model.Template
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import ca.pillion.App
+import ca.pillion.R
+import ca.pillion.data.HaButton
+import ca.pillion.data.Option
+import ca.pillion.messages.Phase
+import ca.pillion.messages.Speech
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val Screen.app get() = carContext.applicationContext as App
+
+private fun Screen.listLimit(fallback: Int = 6): Int =
+    if (carContext.carAppApiLevel >= 2)
+        carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+    else fallback
+
+private fun Screen.redrawWhenInboxChanges() {
+    lifecycleScope.launch {
+        repeatOnLifecycle(Lifecycle.State.STARTED) { app.inbox.items.collect { invalidate() } }
+    }
+}
+
+/** Home: Messages first, then the Home Assistant buttons. */
+class HomeScreen(ctx: CarContext) : Screen(ctx) {
+    private var buttons: List<HaButton>? = null
+    private var error: String? = null
+
+    init {
+        redrawWhenInboxChanges()
+        // Refresh button states while this screen is showing.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) { load(); delay(30_000) }
+            }
+        }
+    }
+
+    private suspend fun load() {
+        try {
+            val b = app.server.buttons()
+            error = null
+            if (b != buttons) { buttons = b; invalidate() }
+        } catch (e: Exception) {
+            if (error == null || buttons == null) { error = e.message ?: "Can't reach the Pillion server"; invalidate() }
+        }
+    }
+
+    override fun onGetTemplate(): Template {
+        val waiting = app.inbox.items.value
+        val items = ItemList.Builder()
+        items.addItem(
+            GridItem.Builder()
+                .setTitle("Messages")
+                .setText(if (waiting.isEmpty()) "None waiting" else "${waiting.size} waiting")
+                .setImage(carContext.icon(R.drawable.ic_chat))
+                .setOnClickListener {
+                    val list = app.inbox.items.value
+                    if (list.size == 1) screenManager.push(OptionsScreen(carContext, list[0].id))
+                    else screenManager.push(MessagesScreen(carContext))
+                }
+                .build()
+        )
+        val bs = buttons
+        if (bs == null && error != null) {
+            items.addItem(GridItem.Builder().setTitle("Home").setText(error!!.take(40))
+                .setImage(carContext.icon(R.drawable.ic_repeat))
+                .setOnClickListener { lifecycleScope.launch { error = null; invalidate(); load() } }.build())
+        }
+        bs?.forEach { b ->
+            val text = buildString {
+                append(b.state.replaceFirstChar { it.uppercase() })
+                b.action?.let { append(" · tap: ${it.label.lowercase()}") }
+            }
+            items.addItem(
+                GridItem.Builder()
+                    .setTitle(b.label)
+                    .setText(text)
+                    .setImage(carContext.icon(iconFor(b)))
+                    .setOnClickListener { tap(b) }
+                    .build()
+            )
+        }
+        return GridTemplate.Builder()
+            .setTitle("Pillion")
+            .setHeaderAction(Action.APP_ICON)
+            .setSingleList(items.build())
+            .build()
+    }
+
+    private fun iconFor(b: HaButton) = when (b.entity_id.substringBefore('.')) {
+        "cover" -> R.drawable.ic_garage
+        "light" -> R.drawable.ic_light
+        "lock" -> R.drawable.ic_lock
+        "script", "scene", "button" -> R.drawable.ic_play
+        else -> if ("light" in b.entity_id || "lamp" in b.entity_id) R.drawable.ic_light else R.drawable.ic_power
+    }
+
+    private fun tap(b: HaButton) {
+        val action = b.action ?: run { carContext.toast("${b.label} is ${b.state}"); return }
+        if (b.confirm) {
+            screenManager.push(ConfirmScreen(carContext, b.label, "${action.label} ${b.label}?",
+                "${action.label} ${b.label}?") {
+                screenManager.pop()
+                press(b)
+            })
+        } else press(b)
+    }
+
+    private fun press(b: HaButton) {
+        lifecycleScope.launch {
+            try {
+                val now = app.server.press(b)
+                carContext.toast("${now.label}: ${now.state}")
+            } catch (e: Exception) {
+                carContext.toast("${b.label}: ${e.message}")
+            }
+            load()
+        }
+    }
+}
+
+/** Several messages waiting: pick one. */
+class MessagesScreen(ctx: CarContext) : Screen(ctx) {
+    init { redrawWhenInboxChanges() }
+
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder().setNoItemsMessage("Nothing waiting")
+        app.inbox.items.value.take(listLimit()).forEach { c ->
+            list.addItem(
+                Row.Builder()
+                    .setTitle("${c.sender} · ${c.app}")
+                    .addText(c.latest)
+                    .setOnClickListener { screenManager.push(OptionsScreen(carContext, c.id)) }
+                    .build()
+            )
+        }
+        return ListTemplate.Builder()
+            .setTitle("Messages")
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
+            .build()
+    }
+}
+
+/** The reply options for one conversation. */
+class OptionsScreen(ctx: CarContext, val id: String) : Screen(ctx) {
+    init { redrawWhenInboxChanges() }
+
+    override fun onGetTemplate(): Template {
+        val c = app.inbox.get(id)
+            ?: return MessageTemplate.Builder("This message has been dealt with.")
+                .setTitle("Done").setHeaderAction(Action.BACK).build()
+        val title = "${c.sender} · ${c.app}"
+
+        if (c.phase == Phase.FAILED) {
+            return MessageTemplate.Builder("${c.latest}\n\nNo replies: ${c.error}")
+                .setTitle(title)
+                .setHeaderAction(Action.BACK)
+                .addAction(Action.Builder().setTitle("Try again").setOnClickListener { app.inbox.regenerate(id) }.build())
+                .addAction(Action.Builder().setTitle("Skip").setOnClickListener { skip() }.build())
+                .build()
+        }
+
+        val strip = ActionStrip.Builder()
+            .addAction(Action.Builder().setIcon(carContext.icon(R.drawable.ic_repeat)).setOnClickListener {
+                app.inbox.get(id)?.let { app.speaker.say(Speech.forOptions(it)) }
+            }.build())
+            .addAction(Action.Builder().setTitle("Skip").setOnClickListener { skip() }.build())
+            .build()
+        val t = ListTemplate.Builder().setTitle(title).setHeaderAction(Action.BACK).setActionStrip(strip)
+
+        if (c.phase == Phase.THINKING) return t.setLoading(true).build()
+
+        val list = ItemList.Builder()
+        val room = listLimit() - 2 // the message itself + "Other options"
+        list.addItem(Row.Builder().setTitle(c.latest.ifBlank { "(no text)" }).build())
+        c.options.take(room.coerceAtLeast(1)).forEachIndexed { i, o ->
+            list.addItem(
+                Row.Builder()
+                    .setTitle("${i + 1}. ${if (o.isQuestion) "Ask: " else ""}${o.label}")
+                    .addText(if (o.isQuestion) o.answers.joinToString(" / ") else o.text)
+                    .setOnClickListener { pick(c.sender, o) }
+                    .build()
+            )
+        }
+        list.addItem(Row.Builder().setTitle("Other options").setOnClickListener { app.inbox.regenerate(id) }.build())
+        return t.setSingleList(list.build()).build()
+    }
+
+    private fun pick(sender: String, o: Option) {
+        app.speaker.stop()
+        if (o.isQuestion) {
+            screenManager.push(AnswerScreen(carContext, id, o))
+        } else {
+            screenManager.push(ConfirmScreen(carContext, "Send to $sender?", o.text, "Send: ${o.text}?") {
+                val err = app.inbox.send(id, o.text)
+                carContext.toast(err ?: "Sent")
+                screenManager.popToRoot()
+            })
+        }
+    }
+
+    private fun skip() {
+        app.speaker.stop()
+        app.inbox.dismiss(id)
+        screenManager.pop()
+    }
+}
+
+/** The AI asked something: pick an answer, then new options are made. */
+class AnswerScreen(ctx: CarContext, private val id: String, private val q: Option) : Screen(ctx) {
+    init {
+        if (app.settings.speak) app.speaker.say("${q.text} " + q.answers.joinToString(", or ") + "?")
+    }
+
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder()
+        q.answers.take(listLimit()).forEach { a ->
+            list.addItem(Row.Builder().setTitle(a).setOnClickListener {
+                app.speaker.stop()
+                app.inbox.answer(id, q.text, a)
+                screenManager.pop()
+            }.build())
+        }
+        return ListTemplate.Builder()
+            .setTitle(q.label)
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
+            .build()
+    }
+}

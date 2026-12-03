@@ -1,0 +1,225 @@
+"""Turn a chat thread plus ride context into a handful of tap-able options.
+
+Three kinds of connection cover most AI services:
+  * ollama    - your own Ollama server
+  * anthropic - Claude, through the official SDK
+  * openai    - anything OpenAI-compatible (GitHub Models, OpenAI, Gemini,
+                Groq, OpenRouter, LM Studio, LiteLLM, ...)
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any
+
+import anthropic
+import httpx
+
+log = logging.getLogger("pillion.ai")
+
+# What every model must return.
+OPTIONS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "options": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["reply", "question"]},
+                    "label": {"type": "string"},
+                    "text": {"type": "string"},
+                    "answers": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["kind", "label", "text", "answers"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["options"],
+    "additionalProperties": False,
+}
+
+SYSTEM_PROMPT = """You help a motorcyclist answer text messages while riding. \
+They cannot type or speak; they will hear your options read aloud through earbuds \
+and pick one with a single tap on a small screen.
+
+Return JSON with an "options" array of exactly {count} items. Each item is either:
+- kind "reply": a message ready to send as-is, written as the rider, in the \
+rider's voice and in {language}. "text" is the full message. "label" is a very \
+short version (max 6 words) for the screen. "answers" is [].
+- kind "question": something you need to know from the rider to write a better \
+reply (e.g. "Are you heading to Sarah's place?"). "text" is the question, \
+"label" a max-6-word version, and "answers" 2-4 very short choices (e.g. \
+["Yes", "No", "Later"]).
+
+Rules:
+- Order the options best first. Usually give 2-3 replies and at most 1 question; \
+give no question if the right reply is obvious or the rider already answered questions.
+- Use the ride context (moving, heading home, ETA, time, place) to make replies \
+specific: real ETAs as clock times like "about 6:15", "be there in 20 min".
+- Never invent facts that aren't in the context: no made-up stops (gas, shopping), \
+places, plans or times. If the ride context has no ETA, don't give a clock time. \
+If you don't know where the rider is going, ask or keep the reply vague.
+- Keep replies short like real texts. Match the tone of the chat.
+- If the message needs no answer (e.g. "ok", a thumbs up), offer short \
+acknowledgements.
+"""
+
+
+class AIError(Exception):
+    pass
+
+
+def build_user_prompt(req: dict, ride: dict, persona: dict) -> str:
+    sender = req.get("sender") or "Someone"
+    notes = [c["notes"] for c in persona.get("contacts", [])
+             if c.get("match") and c["match"].lower() in (sender + " " + (req.get("conversation") or "")).lower()]
+    payload = {
+        "rider": {"name": persona.get("name") or "the rider",
+                  "about": persona.get("about", ""), "style": persona.get("style", "")},
+        "chat": {
+            "app": req.get("app"),
+            "conversation": req.get("conversation"),
+            "is_group": bool(req.get("is_group")),
+            "from": sender,
+            "what_the_rider_knows_about_them": notes,
+            "messages_oldest_first": [
+                {"from": "Rider (me)" if m.get("me") else m.get("sender", sender), "text": m.get("text", ""),
+                 "time": m.get("time")}
+                for m in req.get("messages", [])
+            ],
+        },
+        "ride": ride,
+        "rider_answered": req.get("answers", []),
+    }
+    return "Write the options for the newest message.\n\n" + json.dumps(payload, indent=1, ensure_ascii=False)
+
+
+def _parse(text: str) -> dict:
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text[text.find("{"):]
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < 0:
+        raise AIError(f"no JSON in reply: {text[:200]}")
+    data = json.loads(text[start:end + 1])
+    opts = []
+    for o in data.get("options", []):
+        kind = o.get("kind") if o.get("kind") in ("reply", "question") else "reply"
+        txt = (o.get("text") or "").strip()
+        if not txt:
+            continue
+        answers = [str(a).strip() for a in (o.get("answers") or []) if str(a).strip()][:4]
+        if kind == "question" and len(answers) < 2:
+            answers = ["Yes", "No"]
+        opts.append({"kind": kind, "label": (o.get("label") or txt)[:60], "text": txt,
+                     "answers": answers if kind == "question" else []})
+    if not opts:
+        raise AIError("model returned no options")
+    return {"options": opts}
+
+
+async def _ollama(p: dict, system: str, user: str, timeout: float) -> str:
+    body = {
+        "model": p["model"],
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "stream": False,
+        "format": OPTIONS_SCHEMA,
+        "think": False,  # thinking models are far too slow for this
+        "keep_alive": "60m",
+        "options": {"temperature": 0.6},
+    }
+    async with httpx.AsyncClient(timeout=timeout) as c:
+        r = await c.post(p["base_url"].rstrip("/") + "/api/chat", json=body)
+        if r.status_code == 400 and "think" in r.text:
+            body.pop("think")  # model doesn't support the switch
+            r = await c.post(p["base_url"].rstrip("/") + "/api/chat", json=body)
+        r.raise_for_status()
+        return r.json()["message"]["content"]
+
+
+async def _anthropic(p: dict, system: str, user: str, timeout: float) -> str:
+    client = anthropic.AsyncAnthropic(api_key=p.get("api_key") or None, timeout=timeout, max_retries=0)
+    resp = await client.beta.messages.create(
+        model=p["model"] or "claude-opus-5-5",
+        max_tokens=4000,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+        output_config={"effort": p.get("effort") or "low",
+                       "format": {"type": "json_schema", "schema": OPTIONS_SCHEMA}},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+    )
+    if resp.stop_reason == "refusal":
+        raise AIError("Claude declined this request")
+    return "".join(b.text for b in resp.content if b.type == "text")
+
+
+async def _openai(p: dict, system: str, user: str, timeout: float) -> str:
+    headers = {"Content-Type": "application/json"}
+    if p.get("api_key"):
+        headers["Authorization"] = f"Bearer {p['api_key']}"
+    body = {
+        "model": p["model"],
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.6,
+    }
+    async with httpx.AsyncClient(timeout=timeout) as c:
+        r = await c.post(p["base_url"].rstrip("/") + "/chat/completions", json=body, headers=headers)
+        if r.status_code == 400 and "response_format" in r.text:
+            body.pop("response_format")
+            r = await c.post(p["base_url"].rstrip("/") + "/chat/completions", json=body, headers=headers)
+        if r.status_code >= 400:
+            raise AIError(f"{r.status_code}: {r.text[:300]}")
+        return r.json()["choices"][0]["message"]["content"]
+
+
+CALLERS = {"ollama": _ollama, "anthropic": _anthropic, "openai": _openai}
+
+
+async def run_provider(p: dict, system: str, user: str, timeout: float) -> dict:
+    caller = CALLERS.get(p.get("type"))
+    if not caller:
+        raise AIError(f"unknown provider type {p.get('type')}")
+    t0 = time.monotonic()
+    raw = await caller(p, system, user, timeout)
+    out = _parse(raw)
+    out["provider"] = p.get("name") or p.get("id")
+    out["seconds"] = round(time.monotonic() - t0, 2)
+    return out
+
+
+async def suggest(cfg: dict, req: dict, ride: dict, provider_id: str | None = None) -> dict:
+    ai = cfg["ai"]
+    providers = {p["id"]: p for p in ai["providers"]}
+    order = [provider_id] if provider_id else [ai.get("primary"), ai.get("fallback")]
+    order = [i for i in dict.fromkeys(order) if i and i in providers]
+    if not order:
+        raise AIError("no AI connection set up - add one in the Pillion web page")
+    system = SYSTEM_PROMPT.format(count=cfg["replies"]["count"], language=cfg["replies"]["language"])
+    user = build_user_prompt(req, ride, cfg["persona"])
+    errors = []
+    for pid in order:
+        try:
+            return await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15))
+        except Exception as e:  # try the fallback
+            log.warning("provider %s failed: %r", pid, e)
+            errors.append(f"{providers[pid].get('name') or pid}: {type(e).__name__}: {e}")
+    raise AIError("; ".join(errors))
+
+
+async def warm(cfg: dict) -> None:
+    for pid in (cfg["ai"].get("primary"), cfg["ai"].get("fallback")):
+        p = next((x for x in cfg["ai"]["providers"] if x["id"] == pid), None)
+        if p and p.get("type") == "ollama":
+            try:
+                async with httpx.AsyncClient(timeout=120) as c:
+                    await c.post(p["base_url"].rstrip("/") + "/api/generate",
+                                 json={"model": p["model"], "keep_alive": "60m"})
+                log.info("warmed %s", p["model"])
+            except Exception as e:
+                log.warning("warm-up of %s failed: %r", p["model"], e)

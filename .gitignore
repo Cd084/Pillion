@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+server/data/
+*.pyc
+.gradle/
+build/
+local.properties
+key.properties
+*.jks
+.idea/

@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pillion</title>
+<style>
+:root { --bg:#111418; --card:#1b2027; --line:#2c333d; --text:#e8ecf1; --dim:#94a0b0; --accent:#f5a524; --ok:#3ecf8e; --bad:#ff6b6b; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; }
+header { padding:18px 16px 6px; max-width:900px; margin:auto; display:flex; align-items:baseline; gap:12px; }
+header h1 { margin:0; font-size:24px; } header span { color:var(--dim); }
+main { max-width:900px; margin:auto; padding:0 16px 120px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin:14px 0; }
+h2 { margin:0 0 4px; font-size:17px; } .hint { color:var(--dim); font-size:13px; margin:0 0 12px; }
+label { display:block; font-size:13px; color:var(--dim); margin:10px 0 4px; }
+input, select, textarea { width:100%; background:#0d1014; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
+textarea { min-height:64px; resize:vertical; }
+.row { display:flex; gap:10px; flex-wrap:wrap; } .row > * { flex:1 1 180px; }
+button { background:#2a313b; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font:inherit; cursor:pointer; }
+button.primary { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
+button.small { padding:4px 10px; font-size:13px; }
+.item { border:1px solid var(--line); border-radius:10px; padding:12px; margin:10px 0; }
+.item-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.badge { font-size:12px; padding:2px 8px; border-radius:99px; background:#2a313b; color:var(--dim); }
+.badge.on { background:var(--accent); color:#111; }
+code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; word-break:break-all; }
+.savebar { position:fixed; bottom:0; left:0; right:0; background:#0d1014ee; border-top:1px solid var(--line); padding:12px 16px; display:flex; justify-content:center; gap:12px; align-items:center; }
+.out { margin-top:10px; } .opt { padding:8px 10px; border-left:3px solid var(--accent); background:#0d1014; border-radius:6px; margin:6px 0; }
+.opt.q { border-color:#6aa9ff; } .opt b { color:var(--dim); font-weight:500; font-size:12px; text-transform:uppercase; margin-right:6px; }
+.ok { color:var(--ok); } .bad { color:var(--bad); } .dim { color:var(--dim); }
+.check { display:flex; gap:8px; align-items:center; margin-top:10px; color:var(--text); font-size:14px; } .check input { width:auto; }
+</style>
+</head>
+<body>
+<header><h1>Pillion</h1><span>replies &amp; home controls for the bike</span></header>
+<main>
+
+<section>
+  <h2>Phone connection</h2>
+  <p class="hint">In the Pillion phone app, enter this server's address and this key.</p>
+  <label>Phone key</label>
+  <div class="row"><div class="mono" id="token"></div><div style="flex:0"><button class="small" onclick="newToken()">Make a new key</button></div></div>
+</section>
+
+<section>
+  <h2>AI connections</h2>
+  <p class="hint">Add as many as you like, then pick which one is used first and which takes over if it fails or is too slow.</p>
+  <div id="providers"></div>
+  <div class="row" style="margin-top:8px">
+    <select id="preset"></select>
+    <div style="flex:0"><button onclick="addProvider()">Add</button></div>
+  </div>
+  <div class="row">
+    <div><label>Use first</label><select id="primary"></select></div>
+    <div><label>If that fails</label><select id="fallback"></select></div>
+    <div><label>Give up after (seconds)</label><input id="timeout" type="number" min="3" max="60"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Try it</h2>
+  <p class="hint">Sends a made-up message to the AI and shows what you'd hear on the bike. Leave the location empty to test without GPS. Save first if you changed anything.</p>
+  <div class="row">
+    <div><label>From</label><input id="t-sender" value="Sarah"></div>
+    <div><label>Message</label><input id="t-text" value="when will you be home?"></div>
+  </div>
+  <div class="row">
+    <div><label>Latitude</label><input id="t-lat" placeholder="e.g. 45.42"></div>
+    <div><label>Longitude</label><input id="t-lon" placeholder="e.g. -75.69"></div>
+    <div><label>Speed km/h</label><input id="t-speed" value="70"></div>
+    <div><label>Heading (0 = north)</label><input id="t-bearing" value=""></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <select id="t-provider"></select>
+    <div style="flex:0"><button class="primary" onclick="runTest()">Try</button></div>
+  </div>
+  <div class="out" id="t-out"></div>
+</section>
+
+<section>
+  <h2>About you</h2>
+  <p class="hint">Helps the AI sound like you. Contact notes are matched against the sender's name.</p>
+  <div class="row">
+    <div><label>Your name</label><input id="p-name"></div>
+    <div><label>Reply language</label><input id="r-language"></div>
+    <div><label>Number of options</label><input id="r-count" type="number" min="2" max="6"></div>
+  </div>
+  <label>About you</label><textarea id="p-about"></textarea>
+  <label>How you write</label><textarea id="p-style"></textarea>
+  <label>People</label>
+  <div id="contacts"></div>
+  <button class="small" onclick="addContact()">Add a person</button>
+</section>
+
+<section>
+  <h2>Home Assistant</h2>
+  <div class="row">
+    <div><label>Address</label><input id="ha-url" placeholder="http://homeassistant.local:8123"></div>
+    <div><label>Long-lived access token</label><input id="ha-token" type="password"></div>
+  </div>
+  <label>Buttons on the bike (in order)</label>
+  <div id="buttons"></div>
+  <div class="row" style="margin-top:8px">
+    <select id="entity-pick"><option value="">Save, then load the device list →</option></select>
+    <div style="flex:0"><button onclick="loadEntities()">Load devices</button></div>
+    <div style="flex:0"><button onclick="addButton()">Add button</button></div>
+  </div>
+</section>
+
+<section>
+  <h2>Ride &amp; arrival time</h2>
+  <p class="hint">Home comes from Home Assistant's home zone unless you enter it here. Arrival time uses OSRM (free, no traffic) or Google Routes (traffic, needs a key).</p>
+  <div class="row">
+    <div><label>Home location</label><select id="home-source"><option value="ha">Home Assistant home zone</option><option value="manual">Enter it here</option></select></div>
+    <div><label>Latitude</label><input id="home-lat"></div>
+    <div><label>Longitude</label><input id="home-lon"></div>
+  </div>
+  <div class="row">
+    <div><label>Route timing</label><select id="eta-provider"><option value="osrm">OSRM</option><option value="google">Google Routes</option><option value="none">Off</option></select></div>
+    <div><label>OSRM address</label><input id="eta-osrm"></div>
+    <div><label>Google API key</label><input id="eta-google" type="password"></div>
+    <div><label>Time zone</label><input id="tz"></div>
+  </div>
+</section>
+</main>
+
+<div class="savebar"><span id="status" class="dim"></span><button class="primary" onclick="save()">Save</button></div>
+
+<script>
+let cfg = null, presets = {}, entities = [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const status = (t, cls="dim") => { $("status").className = cls; $("status").textContent = t; };
+
+async function api(path, opts={}) {
+  const r = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || j.detail || r.statusText);
+  return j;
+}
+
+async function load() {
+  const j = await api("/admin/config");
+  cfg = j.config; presets = j.presets;
+  $("preset").innerHTML = Object.keys(presets).map(k => `<option value="${k}">${presetName(k)}</option>`).join("");
+  render();
+}
+function presetName(k) {
+  return {ollama:"Ollama (your own server)", anthropic:"Claude (Anthropic API)", github:"GitHub Models (Copilot-style, GitHub token)",
+          openai:"OpenAI", gemini:"Google Gemini", groq:"Groq", openrouter:"OpenRouter", custom:"Other OpenAI-compatible (LM Studio, LiteLLM, ...)"}[k] || k;
+}
+
+function render() {
+  $("token").textContent = cfg.api_token;
+  renderProviders();
+  $("timeout").value = cfg.ai.timeout_s;
+  const p = cfg.persona;
+  $("p-name").value = p.name; $("p-about").value = p.about; $("p-style").value = p.style;
+  $("r-language").value = cfg.replies.language; $("r-count").value = cfg.replies.count;
+  renderContacts();
+  $("ha-url").value = cfg.ha.url; $("ha-token").value = cfg.ha.token;
+  renderButtons();
+  $("home-source").value = cfg.home.source; $("home-lat").value = cfg.home.lat ?? ""; $("home-lon").value = cfg.home.lon ?? "";
+  $("eta-provider").value = cfg.eta.provider; $("eta-osrm").value = cfg.eta.osrm_url; $("eta-google").value = cfg.eta.google_key;
+  $("tz").value = cfg.timezone;
+}
+
+function renderProviders() {
+  const ps = cfg.ai.providers;
+  $("providers").innerHTML = ps.map((p, i) => `
+    <div class="item">
+      <div class="item-head"><b>${esc(p.name)}</b>
+        <span>${p.id === cfg.ai.primary ? '<span class="badge on">first</span>' : ""}${p.id === cfg.ai.fallback ? '<span class="badge">fallback</span>' : ""}
+        <button class="small" onclick="removeProvider(${i})">Remove</button></span></div>
+      <div class="row">
+        <div><label>Name</label><input value="${esc(p.name)}" oninput="cfg.ai.providers[${i}].name=this.value"></div>
+        <div><label>Model</label><input value="${esc(p.model)}" oninput="cfg.ai.providers[${i}].model=this.value"></div>
+      </div>
+      <div class="row">
+        ${p.type === "anthropic" ? "" : `<div><label>Address</label><input value="${esc(p.base_url)}" oninput="cfg.ai.providers[${i}].base_url=this.value"></div>`}
+        ${p.type === "ollama" ? "" : `<div><label>${p.preset === "github" ? "GitHub token (models:read)" : "API key"}</label><input type="password" value="${esc(p.api_key)}" oninput="cfg.ai.providers[${i}].api_key=this.value"></div>`}
+        ${p.type === "anthropic" ? `<div><label>Effort</label><select onchange="cfg.ai.providers[${i}].effort=this.value">
+            ${["low","medium","high"].map(e => `<option ${p.effort===e?"selected":""}>${e}</option>`).join("")}</select></div>` : ""}
+      </div>
+    </div>`).join("") || '<p class="dim">No AI connections yet.</p>';
+  const opts = ps.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+  $("primary").innerHTML = '<option value="">—</option>' + opts; $("primary").value = cfg.ai.primary || "";
+  $("fallback").innerHTML = '<option value="">None</option>' + opts; $("fallback").value = cfg.ai.fallback || "";
+  $("t-provider").innerHTML = '<option value="">Usual order (first, then fallback)</option>' + opts;
+}
+function addProvider() {
+  const k = $("preset").value, pr = presets[k];
+  const id = k + "-" + Math.random().toString(36).slice(2, 7);
+  cfg.ai.providers.push({id, name: presetName(k).split(" (")[0], preset: k, type: pr.type, base_url: pr.base_url, model: pr.model, api_key: "", effort: "low"});
+  if (!cfg.ai.primary) cfg.ai.primary = id;
+  renderProviders();
+}
+function removeProvider(i) {
+  const id = cfg.ai.providers[i].id; cfg.ai.providers.splice(i, 1);
+  if (cfg.ai.primary === id) cfg.ai.primary = ""; if (cfg.ai.fallback === id) cfg.ai.fallback = "";
+  renderProviders();
+}
+
+function renderContacts() {
+  $("contacts").innerHTML = cfg.persona.contacts.map((c, i) => `
+    <div class="row" style="margin-bottom:6px">
+      <input placeholder="Name contains" value="${esc(c.match)}" oninput="cfg.persona.contacts[${i}].match=this.value" style="flex:0 1 180px">
+      <input placeholder="e.g. my girlfriend, lives with me" value="${esc(c.notes)}" oninput="cfg.persona.contacts[${i}].notes=this.value">
+      <button class="small" style="flex:0" onclick="cfg.persona.contacts.splice(${i},1);renderContacts()">✕</button>
+    </div>`).join("");
+}
+function addContact() { cfg.persona.contacts.push({match: "", notes: ""}); renderContacts(); }
+
+function renderButtons() {
+  $("buttons").innerHTML = cfg.buttons.map((b, i) => `
+    <div class="row" style="margin-bottom:6px; align-items:center">
+      <input value="${esc(b.label)}" oninput="cfg.buttons[${i}].label=this.value" style="flex:0 1 200px">
+      <span class="mono dim">${esc(b.entity_id)}</span>
+      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${b.confirm ? "checked" : ""} onchange="cfg.buttons[${i}].confirm=this.checked"> ask YES/NO</label>
+      <span style="flex:0 0 auto">
+        <button class="small" onclick="moveButton(${i},-1)">↑</button><button class="small" onclick="moveButton(${i},1)">↓</button>
+        <button class="small" onclick="cfg.buttons.splice(${i},1);renderButtons()">✕</button></span>
+    </div>`).join("") || '<p class="dim">No buttons yet.</p>';
+}
+function moveButton(i, d) { const j = i + d; if (j < 0 || j >= cfg.buttons.length) return; [cfg.buttons[i], cfg.buttons[j]] = [cfg.buttons[j], cfg.buttons[i]]; renderButtons(); }
+async function loadEntities() {
+  try { entities = (await api("/admin/entities")).entities;
+    $("entity-pick").innerHTML = entities.map(e => `<option value="${e.entity_id}">${esc(e.name)} — ${e.entity_id} (${esc(e.state)})</option>`).join("");
+  } catch (e) { status("Home Assistant: " + e.message, "bad"); }
+}
+function addButton() {
+  const id = $("entity-pick").value; if (!id) return;
+  const e = entities.find(x => x.entity_id === id);
+  const domain = id.split(".")[0];
+  cfg.buttons.push({id: id.replace(/\W/g, "_"), label: e ? e.name : id, entity_id: id, confirm: ["cover", "lock"].includes(domain)});
+  renderButtons();
+}
+
+function collect() {
+  cfg.ai.primary = $("primary").value; cfg.ai.fallback = $("fallback").value; cfg.ai.timeout_s = +$("timeout").value || 15;
+  Object.assign(cfg.persona, {name: $("p-name").value, about: $("p-about").value, style: $("p-style").value});
+  cfg.replies = {language: $("r-language").value || "English", count: +$("r-count").value || 4};
+  cfg.ha = {url: $("ha-url").value.trim(), token: $("ha-token").value.trim()};
+  const num = v => v.trim() === "" ? null : +v;
+  cfg.home = {source: $("home-source").value, lat: num($("home-lat").value), lon: num($("home-lon").value)};
+  cfg.eta = {provider: $("eta-provider").value, osrm_url: $("eta-osrm").value.trim(), google_key: $("eta-google").value.trim()};
+  cfg.timezone = $("tz").value.trim() || "UTC";
+}
+async function save() {
+  collect();
+  try { await api("/admin/config", {method: "PUT", body: JSON.stringify(cfg)}); status("Saved", "ok"); await load(); }
+  catch (e) { status("Not saved: " + e.message, "bad"); }
+}
+async function newToken() {
+  if (!confirm("Make a new phone key? The phone will need the new one.")) return;
+  cfg.api_token = (await api("/admin/new-token", {method: "POST"})).api_token; $("token").textContent = cfg.api_token;
+}
+
+async function runTest() {
+  const lat = $("t-lat").value.trim(), lon = $("t-lon").value.trim();
+  const body = {sender: $("t-sender").value, text: $("t-text").value, provider: $("t-provider").value};
+  if (lat && lon) body.location = {lat: +lat, lon: +lon, speed_mps: (+$("t-speed").value || 0) / 3.6,
+                                   bearing: $("t-bearing").value.trim() === "" ? null : +$("t-bearing").value};
+  $("t-out").innerHTML = '<p class="dim">Thinking…</p>';
+  const t0 = performance.now();
+  try {
+    const r = await api("/admin/test", {method: "POST", body: JSON.stringify(body)});
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    $("t-out").innerHTML = `<p class="ok">${esc(r.provider)} — AI ${r.seconds}s, total ${secs}s</p>` +
+      r.options.map((o, i) => `<div class="opt ${o.kind === "question" ? "q" : ""}"><b>${o.kind}</b>${esc(o.label)}<div class="dim">${esc(o.text)}${o.answers.length ? " → " + o.answers.map(esc).join(" / ") : ""}</div></div>`).join("") +
+      `<p class="dim mono">${esc(JSON.stringify(r.ride))}</p>`;
+  } catch (e) { $("t-out").innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+}
+
+load().catch(e => status("Could not load settings: " + e.message, "bad"));
+</script>
+</body>
+</html>

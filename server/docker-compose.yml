@@ -1,0 +1,11 @@
+services:
+  pillion:
+    build: .
+    container_name: pillion
+    restart: unless-stopped
+    environment:
+      - PILLION_ADMIN_PASSWORD=${PILLION_ADMIN_PASSWORD:-}
+    volumes:
+      - ./data:/data
+    ports:
+      - "8686:8686"
