@@ -9,6 +9,7 @@ Three kinds of connection cover most AI services:
 from __future__ import annotations
 
 import json
+import re
 import logging
 import time
 from typing import Any
@@ -179,6 +180,22 @@ async def _openai(p: dict, system: str, user: str, timeout: float) -> str:
         return r.json()["choices"][0]["message"]["content"]
 
 
+_CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s?(am|pm)\b|\b(by|around|at|before|after)\s+\d{1,2}\b", re.I)
+_DURATION = re.compile(r"\b\d+\s?(min|mins|minutes|hours?|hrs?)\b", re.I)
+
+
+def _drop_made_up_times(out: dict, ride: dict) -> dict:
+    """Small models like to invent ETAs. With no route time in the ride
+    context, replies that promise a time or duration are dropped."""
+    if "minutes_to_home_by_road" in ride:
+        return out
+    keep = [o for o in out["options"]
+            if o["kind"] == "question" or not (_CLOCK.search(o["text"]) or _DURATION.search(o["text"]))]
+    if any(o["kind"] == "reply" for o in keep):
+        out["options"] = keep
+    return out
+
+
 CALLERS = {"ollama": _ollama, "anthropic": _anthropic, "openai": _openai}
 
 
@@ -206,7 +223,8 @@ async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str
     errors = []
     for pid in order:
         try:
-            return await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15))
+            out = await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15))
+            return _drop_made_up_times(out, ride)
         except Exception as e:  # try the fallback
             log.warning("provider %s failed: %r", pid, e)
             errors.append(f"{providers[pid].get('name') or pid}: {type(e).__name__}: {e}")

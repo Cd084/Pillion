@@ -51,8 +51,36 @@ docker compose up -d --build      # http://<host>:8686
 Set `PILLION_ADMIN_PASSWORD` to protect the settings page (HTTP basic auth, any
 user name). Settings and chat history live in `server/data/`.
 
-The phone must reach the server from mobile data, for example through Tailscale
-or a reverse proxy with HTTPS.
+### Deploying (Portainer, no registry)
+
+`server/stack.yml` is the Portainer stack (fixed address on `lan-vlan1`, data
+in `/raid_storage/r6-ssd/Docker/volumes/pillion`). To update after a change:
+
+```sh
+cd server && .venv/Scripts/python deploy_portainer.py
+```
+
+The script builds the image on the Docker host from `server/` and redeploys
+the stack.
+
+### Reaching it from the road: Cloudflare Tunnel + Access
+
+1. In the existing tunnel, add a public hostname, e.g. `pillion.example.com`, with
+   service `http://192.168.129.63:8686` and **path `^/api/`**. Only the phone
+   API goes out; the settings page stays on the LAN. The server also refuses
+   any settings request that comes through Cloudflare.
+2. Zero Trust → Access → **Service Auth** → create a service token. Copy the
+   Client ID and Client Secret (the secret is shown only once).
+3. Zero Trust → Access → Applications → add a self-hosted app for that
+   hostname. Add a policy with action **Service Auth** that includes the token
+   from step 2. Requests without the token are stopped at Cloudflare.
+4. In the phone app, enter `https://pillion.example.com`, the rider's phone
+   key, and the Client ID and Secret.
+
+The result is three layers: Cloudflare Access (service token), HTTPS end to end
+to Cloudflare, and the rider's phone key. Ten bad keys from one IP lock that
+IP out for 10 minutes. The app refuses plain `http://` for anything except LAN
+addresses, and its keys are excluded from Android backups.
 
 Local development:
 
