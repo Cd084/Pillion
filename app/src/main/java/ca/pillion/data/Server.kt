@@ -95,10 +95,10 @@ class Server(private val settings: Settings) {
     /** What the phone is doing, reported to the server: car, testing or idle. */
     @Volatile var mode: String = "idle"
     /** Called whenever the server sends the rider's app rules. */
-    var onRules: ((List<AppRule>) -> Unit)? = null
+    var onRules: ((AppsReply) -> Unit)? = null
 
     private fun takeRules(text: String) = runCatching {
-        json.decodeFromString(AppsReply.serializer(), text).apps?.let { onRules?.invoke(it) }
+        onRules?.invoke(json.decodeFromString(AppsReply.serializer(), text))
     }
     // "Google Pixel 9", "Samsung SM-S928W" (skip the maker if the model already starts with it)
     private val deviceName = ascii(
@@ -127,6 +127,8 @@ class Server(private val settings: Settings) {
                 .header("X-Pillion-Device-Name", deviceName)
                 .header("X-Pillion-Version", BuildConfig.VERSION_NAME)
                 .header("X-Pillion-Mode", mode)
+                // Riders travel: replies use the phone's own time zone.
+                .header("X-Pillion-TZ", java.util.TimeZone.getDefault().id)
                 .apply {
                     // Cloudflare Access service token: Cloudflare turns away
                     // anything without it before it reaches the home network.
@@ -161,6 +163,11 @@ class Server(private val settings: Settings) {
     suspend fun ping() { runCatching { takeRules(call("POST", "/api/ping")) } }
 
     suspend fun apps() { takeRules(call("GET", "/api/apps")) }
+
+    /** A one-time link that opens the rider's settings page, signed in. */
+    suspend fun loginLink(): String =
+        Regex("\"url\":\"([^\"]+)\"").find(call("POST", "/api/login-link"))?.groupValues?.get(1)
+            ?: throw ServerError("The server didn't send a link")
 
     /** Turn one app on or off for this rider (saved on the server). */
     suspend fun setApp(key: String, on: Boolean) {

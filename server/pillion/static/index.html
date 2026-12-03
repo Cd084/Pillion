@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pillion</title>
+<title>Pillion · Admin</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root { --bg:#111418; --card:#1b2027; --line:#2c333d; --text:#e8ecf1; --dim:#94a0b0; --accent:#f5a524; --ok:#3ecf8e; --bad:#ff6b6b; }
@@ -16,55 +16,42 @@ section { background:var(--card); border:1px solid var(--line); border-radius:12
 h2 { margin:0 0 4px; font-size:17px; } .hint { color:var(--dim); font-size:13px; margin:0 0 12px; }
 label { display:block; font-size:13px; color:var(--dim); margin:10px 0 4px; }
 input, select, textarea { width:100%; background:#0d1014; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
-textarea { min-height:64px; resize:vertical; }
 .row { display:flex; gap:10px; flex-wrap:wrap; } .row > * { flex:1 1 180px; }
-button { background:#2a313b; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font:inherit; cursor:pointer; }
+button { background:#2a313b; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font:inherit; cursor:pointer; white-space:nowrap; }
 button.primary { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
 button.small { padding:4px 10px; font-size:13px; }
+.btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
 .item { border:1px solid var(--line); border-radius:10px; padding:12px; margin:10px 0; }
-.item-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.item-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
 .badge { font-size:12px; padding:2px 8px; border-radius:99px; background:#2a313b; color:var(--dim); }
 .badge.on { background:var(--accent); color:#111; }
-code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; word-break:break-all; }
-.savebar { transition: transform .15s; } .savebar.hidden { transform: translateY(110%); }
-.dev { display:flex; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin:6px 0; }
-.dev .grow { flex:1; } .dot { width:10px; height:10px; border-radius:50%; background:#4a525e; flex:0 0 auto; }
-.dot.on { background:var(--ok); box-shadow:0 0 6px var(--ok); }
-.savebar { position:fixed; bottom:0; left:0; right:0; background:#0d1014ee; border-top:1px solid var(--line); padding:12px 16px; display:flex; justify-content:center; gap:12px; align-items:center; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; word-break:break-all; }
+.savebar { position:fixed; bottom:0; left:0; right:0; background:#0d1014ee; border-top:1px solid var(--line); padding:12px 16px; display:flex; justify-content:center; gap:12px; align-items:center; transition: transform .15s; }
+.savebar.hidden { transform: translateY(110%); }
 .out { margin-top:10px; } .opt { padding:8px 10px; border-left:3px solid var(--accent); background:#0d1014; border-radius:6px; margin:6px 0; }
 .opt.q { border-color:#6aa9ff; } .opt b { color:var(--dim); font-weight:500; font-size:12px; text-transform:uppercase; margin-right:6px; }
 .ok { color:var(--ok); } .bad { color:var(--bad); } .dim { color:var(--dim); }
-.app { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; margin:6px 0; }
-.app.off { opacity:.55; } .app .name { min-width:150px; font-weight:600; }
-.app input[type=time] { width:auto; padding:4px 6px; } .days { display:flex; gap:3px; }
-.days label { margin:0; } .days input { display:none; }
-.days span { display:inline-block; padding:3px 7px; border-radius:6px; border:1px solid var(--line); font-size:12px; color:var(--dim); cursor:pointer; }
-.days input:checked + span { background:#2f4a6b; color:var(--text); border-color:#4c74a5; }
-.tag { font-size:11px; color:var(--dim); font-weight:400; border:1px solid var(--line); border-radius:99px; padding:1px 6px; margin-left:4px; }
-.check { display:flex; gap:8px; align-items:center; margin-top:10px; color:var(--text); font-size:14px; } .check input { width:auto; }
+.check { display:flex; gap:8px; align-items:center; margin-top:6px; color:var(--text); font-size:14px; } .check input { width:auto; }
+.dev { display:flex; align-items:center; gap:10px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; margin:6px 0; font-size:14px; }
+.dev .grow { flex:1; } .dot { width:10px; height:10px; border-radius:50%; background:#4a525e; flex:0 0 auto; display:inline-block; }
+.dot.on { background:var(--ok); box-shadow:0 0 6px var(--ok); }
+.qr svg { background:#fff; border-radius:8px; display:block; margin:10px 0; }
 </style>
 </head>
 <body>
-<header><h1>Pillion</h1><span>replies &amp; home controls for the bike</span></header>
+<header><h1>Pillion</h1><span>admin · this page only works on the home network</span></header>
 <main>
 
 <section>
-  <h2>Rider</h2>
-  <p class="hint">Each rider has their own phone key, buttons and reply style. AI, Home Assistant and route settings are shared.</p>
-  <div class="row">
-    <select id="profile" onchange="collect(); sel = this.selectedIndex; render()"></select>
-    <div style="flex:0; white-space:nowrap"><button class="small" onclick="addProfile()">Add rider</button>
-      <button class="small" onclick="removeProfile()">Remove</button></div>
-  </div>
-  <label>Phone key for this rider. Enter it in the Pillion phone app with the server's address.</label>
-  <div class="row"><div class="mono" id="token"></div><div style="flex:0; white-space:nowrap"><button class="small" onclick="newToken()">Make a new key</button></div></div>
-  <label>Phones using this key</label>
-  <div id="devices"><p class="dim">Loading…</p></div>
+  <h2>Riders</h2>
+  <p class="hint">Each rider has a phone key and their own settings page (people, apps, calendars, Home Assistant, AI). Riders sign in to their page from the phone app ("My settings"), or with a link you make here.</p>
+  <div id="riders"></div>
+  <div class="btns"><button onclick="addRider()">Add rider</button></div>
 </section>
 
 <section>
-  <h2>AI connections</h2>
-  <p class="hint">Add as many as you like, then pick which one is used first and which takes over if it fails or is too slow.</p>
+  <h2>System AI connections</h2>
+  <p class="hint">Riders use these unless they set up their own (and you can stop a rider using them). Add as many as you like, then pick which one is used first and which takes over if it fails or is too slow.</p>
   <div id="providers"></div>
   <div class="row" style="margin-top:8px">
     <select id="preset"></select>
@@ -78,99 +65,42 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 </section>
 
 <section>
-  <h2>Try it</h2>
-  <p class="hint">Sends a made-up message to the AI and shows what you'd hear on the bike. Leave the location empty to test without GPS. Save first if you changed anything.</p>
+  <h2>Try the system AI</h2>
+  <p class="hint">A made-up message, answered by the system connections with one rider's settings. Save first if you changed anything.</p>
+  <div class="row">
+    <div><label>As rider</label><select id="t-rider"></select></div>
+    <div><label>Connection</label><select id="t-provider"></select></div>
+  </div>
   <div class="row">
     <div><label>From</label><input id="t-sender" value="Sarah"></div>
     <div><label>Message</label><input id="t-text" value="when will you be home?"></div>
   </div>
   <div class="row">
-    <div><label>Latitude</label><input id="t-lat" placeholder="e.g. 45.42"></div>
-    <div><label>Longitude</label><input id="t-lon" placeholder="e.g. -75.69"></div>
+    <div><label>Latitude</label><input id="t-lat" placeholder="optional"></div>
+    <div><label>Longitude</label><input id="t-lon" placeholder="optional"></div>
     <div><label>Speed km/h</label><input id="t-speed" value="70"></div>
-    <div><label>Heading (0 = north)</label><input id="t-bearing" value=""></div>
+    <div><label>Heading (0 = north)</label><input id="t-bearing"></div>
   </div>
-  <div class="row" style="margin-top:10px">
-    <select id="t-provider"></select>
-    <div style="flex:0"><button class="primary" onclick="runTest()">Try</button></div>
-  </div>
+  <div class="btns"><button class="primary" onclick="runTest()">Try</button></div>
   <div class="out" id="t-out"></div>
 </section>
 
 <section>
-  <h2>Apps</h2>
-  <p class="hint">Which apps this rider hears on the road, and when. Messages outside the hours are left alone on the phone, never sent to the AI. Apps can also be switched on and off from the car screen. "Not tried yet" apps should work but haven't been tested.</p>
-  <div id="apps"></div>
-</section>
-
-<section>
-  <h2>Calendars</h2>
-  <p class="hint">Lets replies fit what the rider has on, e.g. "on my way to the dentist" when they're riding towards it. Events are only used for replies, never shared unless it suits who's asking.</p>
-  <label class="check"><input type="checkbox" id="cal-on"> Use calendars for this rider</label>
-  <label class="check"><input type="checkbox" id="cal-phone"> The phone's own calendars (Google, Outlook app, shared…; choose which in the phone app)</label>
+  <h2>System settings</h2>
   <div class="row">
-    <div><label>Look back (hours)</label><input id="cal-before" type="number" min="0" max="24"></div>
-    <div><label>Look ahead (hours)</label><input id="cal-after" type="number" min="1" max="48"></div>
-  </div>
-  <label>Calendar links (ICS), for calendars not on the phone</label>
-  <p class="hint" style="margin:0 0 6px">Google: calendar settings → "Secret address in iCal format". Outlook: Settings → Calendar → Shared calendars → Publish → ICS link. Treat these links like passwords.</p>
-  <div id="feeds"></div>
-  <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap">
-    <button class="small" onclick="addFeed()">Add a calendar link</button>
-    <button class="small" onclick="checkCalendars()">Show what the links have now</button>
-  </div>
-  <div class="out" id="cal-out"></div>
-</section>
-
-<section>
-  <h2>About this rider</h2>
-  <p class="hint">Helps the AI sound like them. Contact notes are matched against the sender's name.</p>
-  <div class="row">
-    <div><label>Name</label><input id="p-name"></div>
-    <div><label>Reply language</label><input id="r-language"></div>
-    <div><label>Number of options</label><input id="r-count" type="number" min="2" max="6"></div>
-  </div>
-  <label>About you</label><textarea id="p-about"></textarea>
-  <label>How you write</label><textarea id="p-style"></textarea>
-  <label>People</label>
-  <div id="contacts"></div>
-  <button class="small" onclick="addContact()">Add a person</button>
-</section>
-
-<section>
-  <h2>Home Assistant</h2>
-  <div class="row">
-    <div><label>Address</label><input id="ha-url" placeholder="http://homeassistant.local:8123"></div>
-    <div><label>Long-lived access token</label><input id="ha-token" type="password"></div>
-  </div>
-  <label>This rider's buttons on the bike (in order)</label>
-  <div id="buttons"></div>
-  <div class="row" style="margin-top:8px">
-    <select id="entity-pick"><option value="">Save, then load the device list →</option></select>
-    <div style="flex:0"><button onclick="loadEntities()">Load devices</button></div>
-    <div style="flex:0"><button onclick="addButton()">Add button</button></div>
-  </div>
-</section>
-
-<section>
-  <h2>Ride &amp; arrival time</h2>
-  <p class="hint">Home comes from Home Assistant's home zone unless you enter it here. Arrival time uses OSRM (free, no traffic) or Google Routes (traffic, needs a key).</p>
-  <div class="row">
-    <div><label>Home location</label><select id="home-source"><option value="ha">Home Assistant home zone</option><option value="manual">Enter it here</option></select></div>
-    <div><label>Latitude</label><input id="home-lat"></div>
-    <div><label>Longitude</label><input id="home-lon"></div>
+    <div><label>Public address (for riders' sign-in links)</label><input id="public-url" placeholder="https://pillion.example.com"></div>
+    <div><label>Default time zone (until a rider's phone reports theirs)</label><input id="tz"></div>
   </div>
   <div class="row">
-    <div><label>Route timing</label><select id="eta-provider"><option value="osrm">OSRM</option><option value="google">Google Routes</option><option value="none">Off</option></select></div>
+    <div><label>Route timing</label><select id="eta-provider"><option value="osrm">OSRM (free, no traffic)</option><option value="google">Google Routes (traffic, needs a key)</option><option value="none">Off</option></select></div>
     <div><label>OSRM address</label><input id="eta-osrm"></div>
     <div><label>Google API key</label><input id="eta-google" type="password"></div>
-    <div><label>Time zone</label><input id="tz"></div>
   </div>
   <div class="row">
-    <div><label>Find calendar event places with</label><select id="geocoder">
-      <option value="osm">OpenStreetMap (free; sends the event's address to openstreetmap.org)</option>
+    <div><label>Find places (calendar events, people's and home addresses) with</label><select id="geocoder">
+      <option value="osm">OpenStreetMap (free; addresses are sent to openstreetmap.org)</option>
       <option value="google">Google (uses the Google API key)</option>
-      <option value="off">Off (no "heading to your appointment")</option></select></div>
+      <option value="off">Off</option></select></div>
   </div>
 </section>
 </main>
@@ -178,20 +108,17 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 <div class="savebar hidden" id="savebar"><span id="status" class="dim"></span><button class="primary" id="save-btn" onclick="save()">Save</button></div>
 
 <script>
-let cfg = null, rev = null, presets = {}, appCatalog = {}, entities = [], sel = 0, devs = {}, clean = "", toastTimer = null;
-const prof = () => cfg.profiles[sel];
+let S = null, rev = "", presets = {}, riders = [], clean = "", toastTimer = null;
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-// The save bar shows only when something changed (or to show a message).
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const status = (t, cls="dim", ms=0) => {
   $("status").className = cls; $("status").textContent = t;
   clearTimeout(toastTimer); if (ms) toastTimer = setTimeout(() => { $("status").textContent = ""; updateBar(); }, ms);
   updateBar();
 };
-// Stable JSON (sorted keys, phone keys left out: those change server-side).
-const stable = v => JSON.stringify(v, (k, x) => k === "api_token" ? undefined :
+const stable = v => JSON.stringify(v, (k, x) =>
   (x && typeof x === "object" && !Array.isArray(x)) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
-const dirty = () => { if (!cfg) return false; collect(); return stable(cfg) !== clean; };
+const dirty = () => { if (!S) return false; collect(); return stable(S) !== clean; };
 function updateBar() {
   const d = dirty();
   $("save-btn").style.display = d ? "" : "none";
@@ -199,7 +126,6 @@ function updateBar() {
   if (!d && $("status").textContent === "Unsaved changes") $("status").textContent = "";
   $("savebar").classList.toggle("hidden", !d && !$("status").textContent);
 }
-// Any edit, add or remove anywhere on the page: re-check after its handler ran.
 for (const ev of ["input", "change", "click"]) document.addEventListener(ev, () => setTimeout(updateBar), true);
 window.addEventListener("beforeunload", e => { if (dirty()) { e.preventDefault(); e.returnValue = ""; } });
 
@@ -210,234 +136,154 @@ async function api(path, opts={}) {
   return j;
 }
 
-async function load() {
-  const j = await api("/admin/config");
-  cfg = j.config; rev = j.rev; presets = j.presets; appCatalog = j.apps || {}; if (sel >= cfg.profiles.length) sel = 0;
-  $("preset").innerHTML = Object.keys(presets).map(k => `<option value="${k}">${presetName(k)}</option>`).join("");
-  render(); collect(); clean = stable(cfg); updateBar();
+async function load(keepEdits = false) {
+  const j = await api("/admin/state");
+  riders = j.riders; presets = j.presets;
+  if (!keepEdits) {
+    S = j.system; rev = j.rev;
+    $("preset").innerHTML = Object.keys(presets).map(k => `<option value="${k}">${presetName(k)}</option>`).join("");
+    render(); collect(); clean = stable(S);
+  }
+  renderRiders(); updateBar();
 }
 function presetName(k) {
-  return {ollama:"Ollama (your own server)", anthropic:"Claude (Anthropic API)", github:"GitHub Models (Copilot-style, GitHub token)",
+  return {ollama:"Ollama (your own server)", anthropic:"Claude (Anthropic API)", github:"GitHub Models (GitHub token)",
           openai:"OpenAI", gemini:"Google Gemini", groq:"Groq", openrouter:"OpenRouter", custom:"Other OpenAI-compatible (LM Studio, LiteLLM, ...)"}[k] || k;
 }
 
-function render() {
-  $("profile").innerHTML = cfg.profiles.map((p, i) => `<option ${i===sel?"selected":""}>${esc(p.name || "Rider " + (i+1))}</option>`).join("");
-  const P = prof();
-  $("token").textContent = P.api_token || "(save to make a key)";
-  renderProviders();
-  $("timeout").value = cfg.ai.timeout_s;
-  const p = P.persona;
-  $("p-name").value = P.name; $("p-about").value = p.about; $("p-style").value = p.style;
-  $("r-language").value = P.replies.language; $("r-count").value = P.replies.count;
-  renderContacts();
-  renderApps();
-  const C = P.calendar = Object.assign({on: true, phone: true, hours_before: 3, hours_after: 10, feeds: []}, P.calendar);
-  $("cal-on").checked = C.on; $("cal-phone").checked = C.phone;
-  $("cal-before").value = C.hours_before; $("cal-after").value = C.hours_after;
-  renderFeeds(); $("cal-out").innerHTML = "";
-  $("geocoder").value = (cfg.calendar || {}).geocoder || "osm";
-  $("ha-url").value = cfg.ha.url; $("ha-token").value = cfg.ha.token;
-  renderButtons();
-  $("home-source").value = P.home.source; $("home-lat").value = P.home.lat ?? ""; $("home-lon").value = P.home.lon ?? "";
-  $("eta-provider").value = cfg.eta.provider; $("eta-osrm").value = cfg.eta.osrm_url; $("eta-google").value = cfg.eta.google_key;
-  $("tz").value = cfg.timezone;
-  renderDevices();
-}
-
-// ---- phones and whether they're online
+// ---- riders (saved straight away, not with the Save button)
 function ago(s) {
-  if (s < 90) return "just now";
-  if (s < 3600) return Math.round(s / 60) + " min ago";
-  if (s < 172800) return Math.round(s / 3600) + " h ago";
-  return Math.round(s / 86400) + " days ago";
+  if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 172800) return Math.round(s / 3600) + " h ago"; return Math.round(s / 86400) + " days ago";
 }
 const modeText = {car: "in the car", testing: "testing at home", idle: "Android Auto off"};
-function renderDevices() {
-  cfg.profiles.forEach((p, i) => {
-    const on = (devs[p.id] || []).some(d => d.online), o = $("profile").options[i];
-    if (o) o.textContent = (on ? "● " : "") + (p.name || "Rider " + (i + 1)) + (on ? " (online)" : "");
-  });
-  const list = devs[prof().id];
-  if (!prof().id) { $("devices").innerHTML = '<p class="dim">Save to make this rider a key.</p>'; return; }
-  if (!list) { $("devices").innerHTML = '<p class="dim">Loading…</p>'; return; }
-  $("devices").innerHTML = list.map(d => `
-    <div class="dev"><span class="dot ${d.online ? "on" : ""}"></span>
-      <div class="grow"><b>${esc(d.name)}</b> <span class="dim">${d.version ? "v" + esc(d.version) : ""}</span><br>
-        <span class="${d.online ? "ok" : "dim"}">${d.online ? "Online, " + (modeText[d.mode] || d.mode) : "Last seen " + ago(d.ago) + (d.mode === "idle" ? " (Android Auto off)" : "")}</span>
-        <span class="dim"> · ${esc(d.ip)} · first seen ${new Date(d.first_seen * 1000).toLocaleDateString()}</span></div>
-      <button class="small" onclick="forgetDevice('${esc(d.id)}')">Forget</button></div>`).join("")
-    || '<p class="dim">No phone has connected with this key yet.</p>';
+function renderRiders() {
+  const qrs = {}; riders.forEach((r, i) => { const q = $("qr-" + i); if (q) qrs[r.id] = q.innerHTML; });
+  $("riders").innerHTML = riders.map((r, i) => {
+    const on = r.devices.some(d => d.online);
+    return `<div class="item">
+      <div class="item-head">
+        <b><span class="dot ${on ? "on" : ""}"></span> ${esc(r.name)} <span class="${on ? "ok" : "dim"}" style="font-weight:400">${on ? "online" : "offline"}</span></b>
+        <span class="btns" style="margin:0">
+          <button class="small" onclick="openSettings(${i})">Open their settings</button>
+          <button class="small" onclick="signinLink(${i})">Sign-in link</button>
+          <button class="small" onclick="renameRider(${i})">Rename</button>
+          <button class="small" onclick="removeRider(${i})">Remove</button></span>
+      </div>
+      <div class="dim" style="font-size:13px; margin:6px 0">
+        AI: ${r.ai_mode === "own" ? "their own" : "system"} · Home Assistant: ${r.ha ? "set up" : "not set up"} ·
+        time zone: ${esc(r.timezone || "from phone")} · signed in on ${r.browsers} browser${r.browsers === 1 ? "" : "s"}</div>
+      <label class="check"><input type="checkbox" ${r.admin.allow_system_ai ? "checked" : ""} onchange="setFlag(${i},'allow_system_ai',this.checked)"> May use the system AI</label>
+      <label class="check"><input type="checkbox" ${r.admin.allow_lan ? "checked" : ""} onchange="setFlag(${i},'allow_lan',this.checked)"> May use home-network addresses (only for people you trust: lets their settings reach machines on this network)</label>
+      <label>Phone key</label>
+      <div class="row" style="align-items:center"><div class="mono">${esc(r.api_token)}</div>
+        <div style="flex:0"><button class="small" onclick="newKey(${i})">Make a new key</button></div></div>
+      <label>Phones</label>
+      ${r.devices.map(d => `<div class="dev"><span class="dot ${d.online ? "on" : ""}"></span>
+        <div class="grow"><b>${esc(d.name)}</b> <span class="dim">${d.version ? "v" + esc(d.version) : ""} · ${esc(d.ip)}</span><br>
+        <span class="${d.online ? "ok" : "dim"}">${d.online ? "Online, " + esc(modeText[d.mode] || d.mode) : "Last seen " + ago(d.ago)}</span></div>
+        <button class="small" data-r="${i}" data-d="${esc(d.id)}" onclick="forgetDevice(this.dataset.r, this.dataset.d)">Forget</button></div>`).join("")
+        || '<p class="dim" style="margin:4px 0">No phone has connected with this key yet.</p>'}
+      <div class="qr" id="qr-${i}">${qrs[r.id] || ""}</div>
+    </div>`;
+  }).join("") || '<p class="dim">No riders yet.</p>';
+  const opts = riders.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
+  const keep = $("t-rider").value; $("t-rider").innerHTML = opts; if (keep) $("t-rider").value = keep;
 }
-async function loadDevices() {
-  try { devs = (await api("/admin/devices")).devices; renderDevices(); } catch (e) { /* page still works */ }
+async function addRider() {
+  const name = prompt("Rider's name?"); if (!name) return;
+  await api("/admin/riders", {method: "POST", body: JSON.stringify({name})}); load(true);
 }
-async function forgetDevice(id) {
-  if (!confirm("Forget this phone? It is listed again the next time it connects. To lock it out, make a new key.")) return;
-  await api(`/admin/devices/${prof().id}/${encodeURIComponent(id)}`, {method: "DELETE"}); loadDevices();
+async function renameRider(i) {
+  const name = prompt("New name?", riders[i].name); if (!name) return;
+  await api(`/admin/riders/${riders[i].id}`, {method: "PATCH", body: JSON.stringify({name})}); load(true);
 }
-setInterval(loadDevices, 15000);
+async function removeRider(i) {
+  if (!confirm(`Remove ${riders[i].name}? Their phone key and settings page stop working, and their settings are deleted.`)) return;
+  await api(`/admin/riders/${riders[i].id}`, {method: "DELETE"}); load(true);
+}
+async function setFlag(i, k, v) {
+  try { await api(`/admin/riders/${riders[i].id}`, {method: "PATCH", body: JSON.stringify({admin: {[k]: v}})});
+        status("Saved", "ok", 2000); load(true); }
+  catch (e) { status(e.message, "bad"); }
+}
+async function newKey(i) {
+  if (!confirm(`Make a new phone key for ${riders[i].name}? Their phone will need the new one.`)) return;
+  await api(`/admin/riders/${riders[i].id}/new-key`, {method: "POST"}); load(true);
+}
+async function signinLink(i) {
+  const r = await api(`/admin/riders/${riders[i].id}/link`, {method: "POST"});
+  $("qr-" + i).innerHTML = r.qr + `<p class="dim">Good for ${r.minutes} minutes, once. Send it to ${esc(riders[i].name)} or scan it:</p><p class="mono">${esc(r.url)}</p>`;
+}
+async function openSettings(i) {
+  const r = await api(`/admin/riders/${riders[i].id}/link`, {method: "POST"});
+  window.open(r.url, "_blank", "noopener");
+}
+async function forgetDevice(i, id) {
+  await api(`/admin/devices/${riders[i].id}/${encodeURIComponent(id)}`, {method: "DELETE"}); load(true);
+}
+setInterval(() => load(true).catch(() => {}), 15000);
 
+// ---- system settings (Save button)
+function render() {
+  renderProviders();
+  $("public-url").value = S.public_url || ""; $("tz").value = S.timezone;
+  $("eta-provider").value = S.eta.provider; $("eta-osrm").value = S.eta.osrm_url; $("eta-google").value = S.eta.google_key;
+  $("geocoder").value = S.calendar.geocoder || "osm";
+}
 function renderProviders() {
-  const ps = cfg.ai.providers;
+  const ps = S.ai.providers;
   $("providers").innerHTML = ps.map((p, i) => `
     <div class="item">
       <div class="item-head"><b>${esc(p.name)}</b>
-        <span>${p.id === cfg.ai.primary ? '<span class="badge on">first</span>' : ""}${p.id === cfg.ai.fallback ? '<span class="badge">fallback</span>' : ""}
+        <span>${p.id === S.ai.primary ? '<span class="badge on">first</span>' : ""}${p.id === S.ai.fallback ? '<span class="badge">fallback</span>' : ""}
         <button class="small" onclick="removeProvider(${i})">Remove</button></span></div>
       <div class="row">
-        <div><label>Name</label><input value="${esc(p.name)}" oninput="cfg.ai.providers[${i}].name=this.value"></div>
-        <div><label>Model</label><input value="${esc(p.model)}" oninput="cfg.ai.providers[${i}].model=this.value"></div>
+        <div><label>Name</label><input value="${esc(p.name)}" oninput="S.ai.providers[${i}].name=this.value"></div>
+        <div><label>Model</label><input value="${esc(p.model)}" oninput="S.ai.providers[${i}].model=this.value"></div>
       </div>
       <div class="row">
-        ${p.type === "anthropic" ? "" : `<div><label>Address</label><input value="${esc(p.base_url)}" oninput="cfg.ai.providers[${i}].base_url=this.value"></div>`}
-        ${p.type === "ollama" ? "" : `<div><label>${p.preset === "github" ? "GitHub token (models:read)" : "API key"}</label><input type="password" value="${esc(p.api_key)}" oninput="cfg.ai.providers[${i}].api_key=this.value"></div>`}
-        ${p.type === "anthropic" ? `<div><label>Effort</label><select onchange="cfg.ai.providers[${i}].effort=this.value">
+        ${p.type === "anthropic" ? "" : `<div><label>Address</label><input value="${esc(p.base_url)}" oninput="S.ai.providers[${i}].base_url=this.value"></div>`}
+        ${p.type === "ollama" ? "" : `<div><label>${p.preset === "github" ? "GitHub token (models:read)" : "API key"}</label><input type="password" value="${esc(p.api_key)}" oninput="S.ai.providers[${i}].api_key=this.value"></div>`}
+        ${p.type === "anthropic" ? `<div><label>Effort</label><select onchange="S.ai.providers[${i}].effort=this.value">
             ${["low","medium","high"].map(e => `<option ${p.effort===e?"selected":""}>${e}</option>`).join("")}</select></div>` : ""}
       </div>
     </div>`).join("") || '<p class="dim">No AI connections yet.</p>';
-  const opts = ps.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
-  $("primary").innerHTML = '<option value="">—</option>' + opts; $("primary").value = cfg.ai.primary || "";
-  $("fallback").innerHTML = '<option value="">None</option>' + opts; $("fallback").value = cfg.ai.fallback || "";
+  const opts = ps.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  $("primary").innerHTML = '<option value="">—</option>' + opts; $("primary").value = S.ai.primary || "";
+  $("fallback").innerHTML = '<option value="">None</option>' + opts; $("fallback").value = S.ai.fallback || "";
   $("t-provider").innerHTML = '<option value="">Usual order (first, then fallback)</option>' + opts;
+  $("timeout").value = S.ai.timeout_s;
 }
 function addProvider() {
-  const k = $("preset").value, pr = presets[k];
-  const id = k + "-" + Math.random().toString(36).slice(2, 7);
-  cfg.ai.providers.push({id, name: presetName(k).split(" (")[0], preset: k, type: pr.type, base_url: pr.base_url, model: pr.model, api_key: "", effort: "low"});
-  if (!cfg.ai.primary) cfg.ai.primary = id;
+  collect();
+  const k = $("preset").value, pr = presets[k], id = k + "-" + Math.random().toString(36).slice(2, 7);
+  S.ai.providers.push({id, name: presetName(k).split(" (")[0], preset: k, type: pr.type, base_url: pr.base_url, model: pr.model, api_key: "", effort: "low"});
+  if (!S.ai.primary) S.ai.primary = id;
   renderProviders();
 }
 function removeProvider(i) {
-  const id = cfg.ai.providers[i].id; cfg.ai.providers.splice(i, 1);
-  if (cfg.ai.primary === id) cfg.ai.primary = ""; if (cfg.ai.fallback === id) cfg.ai.fallback = "";
+  collect();
+  const id = S.ai.providers[i].id; S.ai.providers.splice(i, 1);
+  if (S.ai.primary === id) S.ai.primary = ""; if (S.ai.fallback === id) S.ai.fallback = "";
   renderProviders();
 }
-
-const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-function renderApps() {
-  const P = prof(); P.apps = P.apps || {};
-  $("apps").innerHTML = Object.entries(appCatalog).map(([k, meta]) => {
-    const r = P.apps[k] = Object.assign({on: meta.tested, hours_only: false, days: [0,1,2,3,4], start: "08:00", end: "17:00"}, P.apps[k]);
-    const set = (f) => `prof().apps['${k}'].${f}`;
-    return `<div class="app ${r.on ? "" : "off"}">
-      <label class="check" style="margin:0"><input type="checkbox" ${r.on ? "checked" : ""} onchange="${set("on")}=this.checked;renderApps()"> On</label>
-      <span class="name">${esc(meta.name)}${meta.tested ? "" : '<span class="tag">not tried yet</span>'}</span>
-      <label class="check" style="margin:0"><input type="checkbox" ${r.hours_only ? "checked" : ""} ${r.on ? "" : "disabled"} onchange="${set("hours_only")}=this.checked;renderApps()"> Only during</label>
-      ${r.hours_only && r.on ? `
-        <span class="days">${DAYS.map((d, i) => `<label><input type="checkbox" ${r.days.includes(i) ? "checked" : ""}
-          onchange="toggleDay('${k}',${i},this.checked)"><span>${d}</span></label>`).join("")}</span>
-        <span style="white-space:nowrap"><input type="time" value="${esc(r.start)}" onchange="${set("start")}=this.value;renderApps()"> to
-        <input type="time" value="${esc(r.end)}" onchange="${set("end")}=this.value;renderApps()">
-        ${r.start > r.end ? '<span class="dim">(overnight)</span>' : ""}</span>` :
-        `<span class="dim">${r.on ? "any time" : "off"}</span>`}
-    </div>`;
-  }).join("");
-}
-function toggleDay(k, d, on) {
-  const r = prof().apps[k]; r.days = r.days.filter(x => x !== d); if (on) r.days.push(d); r.days.sort();
-}
-
-function renderFeeds() {
-  $("feeds").innerHTML = prof().calendar.feeds.map((f, i) => `
-    <div class="row" style="margin-bottom:6px; align-items:center">
-      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${f.on !== false ? "checked" : ""} onchange="prof().calendar.feeds[${i}].on=this.checked"></label>
-      <input placeholder="Name, e.g. Work" value="${esc(f.name)}" oninput="prof().calendar.feeds[${i}].name=this.value" style="flex:0 1 170px">
-      <input type="password" placeholder="https://… .ics" value="${esc(f.ics_url)}" oninput="prof().calendar.feeds[${i}].ics_url=this.value.trim()">
-      <button class="small" style="flex:0" onclick="prof().calendar.feeds.splice(${i},1);renderFeeds()">✕</button>
-    </div>`).join("") || '<p class="dim">No calendar links.</p>';
-}
-function addFeed() {
-  prof().calendar.feeds.push({id: Math.random().toString(36).slice(2, 9), name: "", ics_url: "", on: true}); renderFeeds();
-}
-async function checkCalendars() {
-  if (dirty()) return status("Save first", "bad", 3000);
-  $("cal-out").innerHTML = '<p class="dim">Loading…</p>';
-  try {
-    const ev = (await api(`/admin/calendar/${prof().id}`)).events;
-    $("cal-out").innerHTML = ev.length ? ev.map(e => `<div class="opt"><b>${esc(e.calendar)}</b>${esc(e.title)}<div class="dim">${esc(e.when)}${e.location ? " · " + esc(e.location) : ""}</div></div>`).join("")
-      : '<p class="dim">Nothing in the window from the links (phone calendars only show up with real messages).</p>';
-  } catch (e) { $("cal-out").innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
-}
-
-function renderContacts() {
-  $("contacts").innerHTML = prof().persona.contacts.map((c, i) => `
-    <div class="row" style="margin-bottom:6px">
-      <input placeholder="Name contains" value="${esc(c.match)}" oninput="prof().persona.contacts[${i}].match=this.value" style="flex:0 1 180px">
-      <input placeholder="e.g. my girlfriend, lives with me" value="${esc(c.notes)}" oninput="prof().persona.contacts[${i}].notes=this.value">
-      <button class="small" style="flex:0" onclick="prof().persona.contacts.splice(${i},1);renderContacts()">✕</button>
-    </div>`).join("");
-}
-function addContact() { prof().persona.contacts.push({match: "", notes: ""}); renderContacts(); }
-
-function renderButtons() {
-  $("buttons").innerHTML = prof().buttons.map((b, i) => `
-    <div class="row" style="margin-bottom:6px; align-items:center">
-      <input value="${esc(b.label)}" oninput="prof().buttons[${i}].label=this.value" style="flex:0 1 200px">
-      <span class="mono dim">${esc(b.entity_id)}</span>
-      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${b.confirm ? "checked" : ""} onchange="prof().buttons[${i}].confirm=this.checked"> ask YES/NO</label>
-      <span style="flex:0 0 auto">
-        <button class="small" onclick="moveButton(${i},-1)">↑</button><button class="small" onclick="moveButton(${i},1)">↓</button>
-        <button class="small" onclick="prof().buttons.splice(${i},1);renderButtons()">✕</button></span>
-    </div>`).join("") || '<p class="dim">No buttons yet.</p>';
-}
-function moveButton(i, d) { const j = i + d; if (j < 0 || j >= prof().buttons.length) return; [prof().buttons[i], prof().buttons[j]] = [prof().buttons[j], prof().buttons[i]]; renderButtons(); }
-async function loadEntities() {
-  try { entities = (await api("/admin/entities")).entities;
-    $("entity-pick").innerHTML = entities.map(e => `<option value="${e.entity_id}">${esc(e.name)} — ${e.entity_id} (${esc(e.state)})</option>`).join("");
-  } catch (e) { status("Home Assistant: " + e.message, "bad"); }
-}
-function addButton() {
-  const id = $("entity-pick").value; if (!id) return;
-  const e = entities.find(x => x.entity_id === id);
-  const domain = id.split(".")[0];
-  prof().buttons.push({id: id.replace(/\W/g, "_"), label: e ? e.name : id, entity_id: id, confirm: ["cover", "lock"].includes(domain)});
-  renderButtons();
-}
-
 function collect() {
-  cfg.ai.primary = $("primary").value; cfg.ai.fallback = $("fallback").value; cfg.ai.timeout_s = +$("timeout").value || 15;
-  const P = prof();
-  P.name = $("p-name").value;
-  Object.assign(P.persona, {about: $("p-about").value, style: $("p-style").value});
-  P.replies = {language: $("r-language").value || "English", count: +$("r-count").value || 4};
-  cfg.ha = {url: $("ha-url").value.trim(), token: $("ha-token").value.trim()};
-  const num = v => v.trim() === "" ? null : +v;
-  P.home = {source: $("home-source").value, lat: num($("home-lat").value), lon: num($("home-lon").value)};
-  cfg.eta = {provider: $("eta-provider").value, osrm_url: $("eta-osrm").value.trim(), google_key: $("eta-google").value.trim()};
-  cfg.timezone = $("tz").value.trim() || "UTC";
-  cfg.calendar = {...(cfg.calendar || {}), geocoder: $("geocoder").value};
-  Object.assign(P.calendar, {on: $("cal-on").checked, phone: $("cal-phone").checked,
-    hours_before: +$("cal-before").value || 0, hours_after: +$("cal-after").value || 10});
+  S.ai.primary = $("primary").value; S.ai.fallback = $("fallback").value; S.ai.timeout_s = +$("timeout").value || 15;
+  S.public_url = $("public-url").value.trim().replace(/\/+$/, "");
+  S.timezone = $("tz").value.trim() || "UTC";
+  S.eta = {provider: $("eta-provider").value, osrm_url: $("eta-osrm").value.trim(), google_key: $("eta-google").value.trim()};
+  S.calendar = {...S.calendar, geocoder: $("geocoder").value};
 }
 async function save() {
   collect();
-  try { await api("/admin/config", {method: "PUT", body: JSON.stringify({...cfg, _rev: rev})}); await load(); status("Saved", "ok", 2500); loadDevices(); }
+  try { await api("/admin/system", {method: "PUT", body: JSON.stringify({system: S, _rev: rev})}); await load(); status("Saved", "ok", 2500); }
   catch (e) { status("Not saved: " + e.message, "bad"); }
-}
-async function newToken() {
-  if (!prof().id || !prof().api_token) return status("Save first", "bad");
-  if (!confirm("Make a new phone key for " + (prof().name || "this rider") + "? Their phone will need the new one.")) return;
-  const k = await api(`/admin/profiles/${prof().id}/new-key`, {method: "POST"});
-  prof().api_token = k.api_token; rev = k.rev;
-  $("token").textContent = prof().api_token;
-}
-function addProfile() {
-  collect();
-  cfg.profiles.push({id: "", name: "New rider", api_token: "", persona: {about: prof().persona.about, style: "", contacts: []},
-                     replies: {...prof().replies}, home: {...prof().home}, buttons: [],
-                     calendar: {on: true, phone: true, hours_before: 3, hours_after: 10, feeds: []}});
-  sel = cfg.profiles.length - 1; render();
-}
-function removeProfile() {
-  if (cfg.profiles.length < 2) return status("Keep at least one rider", "bad");
-  if (!confirm("Remove " + (prof().name || "this rider") + "? Their phone key stops working.")) return;
-  cfg.profiles.splice(sel, 1); sel = 0; render();
 }
 
 async function runTest() {
   const lat = $("t-lat").value.trim(), lon = $("t-lon").value.trim();
-  const body = {sender: $("t-sender").value, text: $("t-text").value, provider: $("t-provider").value, profile: prof().id};
+  const body = {sender: $("t-sender").value, text: $("t-text").value, provider: $("t-provider").value, rider: $("t-rider").value};
   if (lat && lon) body.location = {lat: +lat, lon: +lon, speed_mps: (+$("t-speed").value || 0) / 3.6,
                                    bearing: $("t-bearing").value.trim() === "" ? null : +$("t-bearing").value};
   $("t-out").innerHTML = '<p class="dim">Thinking…</p>';
@@ -445,14 +291,14 @@ async function runTest() {
   try {
     const r = await api("/admin/test", {method: "POST", body: JSON.stringify(body)});
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    $("t-out").innerHTML = `<p class="ok">${esc(r.provider)} — AI ${r.seconds}s, total ${secs}s</p>` +
-      r.options.map((o, i) => `<div class="opt ${o.kind === "question" ? "q" : ""}"><b>${o.kind}</b>${esc(o.label)}<div class="dim">${esc(o.text)}${o.answers.length ? " → " + o.answers.map(esc).join(" / ") : ""}</div></div>`).join("") +
+    $("t-out").innerHTML = `<p class="ok">${esc(r.provider)} — AI ${esc(r.seconds)}s, total ${secs}s</p>` +
       (r.summary ? `<p><b class="dim">SUMMARY</b> ${esc(r.summary)}</p>` : "") +
+      r.options.map(o => `<div class="opt ${o.kind === "question" ? "q" : ""}"><b>${esc(o.kind)}</b>${esc(o.label)}<div class="dim">${esc(o.text)}${o.answers.length ? " → " + o.answers.map(esc).join(" / ") : ""}</div></div>`).join("") +
       `<p class="dim mono">${esc(JSON.stringify(r.ride))}</p>`;
   } catch (e) { $("t-out").innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
 }
 
-load().then(loadDevices).catch(e => status("Could not load settings: " + e.message, "bad"));
+load().catch(e => status("Could not load: " + e.message, "bad"));
 </script>
 </body>
 </html>

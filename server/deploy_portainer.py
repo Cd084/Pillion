@@ -3,11 +3,11 @@ the stack. No registry needed: the build context is uploaded directly.
 
     python deploy_portainer.py
 
-Settings (environment variables):
-  PORTAINER_URL       default https://192.168.129.204:9443
+Settings come from environment variables, or from server/.deploy.env
+(KEY=VALUE lines; git ignores it):
+  PORTAINER_URL       e.g. https://192.168.1.5:9443
   PORTAINER_KEY_FILE  file whose first line is a Portainer API key
-                      (default ~/.homedisplay/portainer.txt)
-  PORTAINER_ENDPOINT  default 3
+  PORTAINER_ENDPOINT  Portainer environment id, default 1
   PILLION_STACK       stack name, default pillion
 """
 import io
@@ -20,10 +20,19 @@ import tarfile
 import urllib.request
 
 HERE = pathlib.Path(__file__).parent
-URL = os.environ.get("PORTAINER_URL", "https://192.168.129.204:9443").rstrip("/")
-KEY = pathlib.Path(os.environ.get("PORTAINER_KEY_FILE", pathlib.Path.home() / ".homedisplay" / "portainer.txt")) \
-    .read_text().splitlines()[0].strip()
-ENDPOINT = os.environ.get("PORTAINER_ENDPOINT", "3")
+
+_local = HERE / ".deploy.env"
+if _local.exists():
+    for line in _local.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+if not os.environ.get("PORTAINER_URL") or not os.environ.get("PORTAINER_KEY_FILE"):
+    sys.exit("Set PORTAINER_URL and PORTAINER_KEY_FILE (or put them in server/.deploy.env)")
+URL = os.environ["PORTAINER_URL"].rstrip("/")
+KEY = pathlib.Path(os.path.expanduser(os.environ["PORTAINER_KEY_FILE"])).read_text().splitlines()[0].strip()
+ENDPOINT = os.environ.get("PORTAINER_ENDPOINT", "1")
 STACK = os.environ.get("PILLION_STACK", "pillion")
 
 CTX = ssl.create_default_context()

@@ -1,8 +1,18 @@
-"""Pillion server: settings, AI replies and Home Assistant buttons for the bike."""
+"""Pillion server: AI replies, calendars and Home Assistant buttons for riders.
+
+Three sets of endpoints:
+  /api/...    the phone app (each rider's phone key)
+  /rider/...  each rider's own settings page; public, signed in with a
+              one-time link from the phone app (or from the admin)
+  /, /admin/  the admin page; home network only, plus a password
+"""
 from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import io
+import json
 import logging
 import os
 import secrets
@@ -11,8 +21,9 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
+import segno
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from . import agenda, ai, config, ha, ride
 
@@ -22,9 +33,43 @@ log = logging.getLogger("pillion")
 app = FastAPI(title="Pillion", docs_url=None, redoc_url=None, openapi_url=None)
 STATIC = Path(__file__).parent / "static"
 ADMIN_PASSWORD = os.environ.get("PILLION_ADMIN_PASSWORD", "")
-# The settings page is LAN-only: requests that came in through a Cloudflare
-# tunnel carry Cf-Ray / Cf-Connecting-Ip headers and are turned away.
+# The admin page is home-network only: requests that came in through a
+# Cloudflare tunnel carry Cf-Ray / Cf-Connecting-Ip headers and are turned away.
 ADMIN_VIA_TUNNEL = os.environ.get("PILLION_ADMIN_VIA_TUNNEL", "").lower() in ("1", "true", "yes")
+
+COOKIE = "pillion_rider"
+SESSION_DAYS = 30
+LINK_MINUTES = 10
+MAX_BODY = 256_000
+
+
+# ---------------------------------------------------------------- storage
+
+DB = config.DATA_DIR / "history.db"
+
+
+def _db() -> sqlite3.Connection:
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(DB)
+    c.execute("""CREATE TABLE IF NOT EXISTS msg (
+        profile TEXT, thread TEXT, sender TEXT, me INTEGER, text TEXT, ts INTEGER,
+        UNIQUE(profile, thread, sender, text, ts))""")
+    c.execute("""CREATE TABLE IF NOT EXISTS device (
+        profile TEXT, id TEXT, name TEXT, version TEXT, mode TEXT, ip TEXT,
+        first_seen INTEGER, last_seen INTEGER, PRIMARY KEY (profile, id))""")
+    # Sign-in links and sessions for the rider page. Only hashes are stored.
+    c.execute("CREATE TABLE IF NOT EXISTS login (hash TEXT PRIMARY KEY, profile TEXT, expires INTEGER)")
+    c.execute("""CREATE TABLE IF NOT EXISTS session (hash TEXT PRIMARY KEY, profile TEXT, created INTEGER,
+        expires INTEGER, agent TEXT)""")
+    return c
+
+
+def _h(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _prof(cfg: dict, pid: str) -> dict | None:
+    return next((p for p in cfg["profiles"] if p["id"] == pid), None)
 
 
 # ---------------------------------------------------------------- auth
@@ -35,6 +80,10 @@ def _client_ip(request: Request) -> str:
 
 def _via_tunnel(request: Request) -> bool:
     return "cf-ray" in request.headers or "cf-connecting-ip" in request.headers
+
+
+def _https(request: Request) -> bool:
+    return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
 
 
 _failures: dict[str, deque] = defaultdict(deque)
@@ -65,7 +114,7 @@ def phone_auth(request: Request) -> tuple[dict, dict]:
 
 
 def admin_auth(request: Request) -> dict:
-    """The settings page: LAN only, plus a password if PILLION_ADMIN_PASSWORD is set."""
+    """The admin page: home network only, plus a password if PILLION_ADMIN_PASSWORD is set."""
     if _via_tunnel(request) and not ADMIN_VIA_TUNNEL:
         raise HTTPException(404)
     if ADMIN_PASSWORD:
@@ -87,31 +136,74 @@ def admin_auth(request: Request) -> dict:
     return config.load()
 
 
+def rider_auth(request: Request) -> tuple[dict, dict, str]:
+    """A rider signed in to their settings page. Returns (config, profile, session hash).
+
+    Changes must carry the X-Pillion header: a cross-site page can't add it
+    without a CORS preflight, which this server never allows, so another site
+    can't make a signed-in rider's browser change their settings."""
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-pillion") != "1":
+        raise HTTPException(403, "missing request header")
+    sid = request.cookies.get(COOKIE, "")
+    if not sid:
+        raise HTTPException(401, "not signed in")
+    with _db() as c:
+        row = c.execute("SELECT profile, expires FROM session WHERE hash=?", (_h(sid),)).fetchone()
+        if not row or row[1] < time.time():
+            raise HTTPException(401, "not signed in")
+        # Sliding expiry: in use = stays signed in.
+        if row[1] - time.time() < (SESSION_DAYS - 1) * 86400:
+            c.execute("UPDATE session SET expires=? WHERE hash=?", (int(time.time()) + SESSION_DAYS * 86400, _h(sid)))
+    cfg = config.load()
+    prof = _prof(cfg, row[0])
+    if not prof:
+        raise HTTPException(401, "this rider no longer exists")
+    return cfg, prof, _h(sid)
+
+
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
+async def guard(request: Request, call_next):
+    if int(request.headers.get("content-length") or 0) > MAX_BODY:
+        return JSONResponse({"detail": "request too big"}, status_code=413)
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers.setdefault("Cache-Control", "no-store")  # the favicon sets its own
+    if resp.headers.get("content-type", "").startswith("text/html"):
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if _https(request):
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000"
     return resp
+
+
+# ---------------------------------------------------------------- sign-in links
+
+def _base_url(cfg: dict, request: Request) -> str:
+    if cfg.get("public_url"):
+        return cfg["public_url"].rstrip("/")
+    host = request.headers.get("host", "")
+    return f"{'https' if _https(request) else 'http'}://{host}"
+
+
+def _make_link(cfg: dict, request: Request, pid: str) -> dict:
+    """A one-time sign-in link for a rider's settings page, good for 10 minutes."""
+    t = secrets.token_urlsafe(32)
+    with _db() as c:
+        c.execute("DELETE FROM login WHERE expires < ?", (int(time.time()),))
+        c.execute("INSERT INTO login VALUES (?,?,?)", (_h(t), pid, int(time.time()) + LINK_MINUTES * 60))
+    url = f"{_base_url(cfg, request)}/rider/login?t={t}"
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=4, border=2, dark="#111418", light="#ffffff",
+                                     xmldecl=False)
+    return {"url": url, "qr": buf.getvalue().decode(), "minutes": LINK_MINUTES}
 
 
 # ---------------------------------------------------------------- chat history
 # The phone only sees the few messages a notification carries, so we keep our
 # own record per rider and conversation to give the AI more to go on.
-
-DB = config.DATA_DIR / "history.db"
-
-
-def _db() -> sqlite3.Connection:
-    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(DB)
-    c.execute("""CREATE TABLE IF NOT EXISTS msg (
-        profile TEXT, thread TEXT, sender TEXT, me INTEGER, text TEXT, ts INTEGER,
-        UNIQUE(profile, thread, sender, text, ts))""")
-    return c
-
 
 def remember_and_merge(profile_id: str, req: dict) -> list[dict]:
     thread = f"{req.get('app')}|{req.get('conversation') or req.get('sender')}"
@@ -146,20 +238,12 @@ def _hdr(request: Request, name: str, limit: int = 80) -> str:
     return "".join(ch for ch in v if ch.isprintable())[:limit].strip()
 
 
-def _devices_db() -> sqlite3.Connection:
-    c = _db()
-    c.execute("""CREATE TABLE IF NOT EXISTS device (
-        profile TEXT, id TEXT, name TEXT, version TEXT, mode TEXT, ip TEXT,
-        first_seen INTEGER, last_seen INTEGER, PRIMARY KEY (profile, id))""")
-    return c
-
-
 def _seen(profile_id: str, request: Request, ip: str) -> None:
     dev = _hdr(request, "x-pillion-device", 64) or "unknown"
     name = _hdr(request, "x-pillion-device-name") or ("Pillion app 0.1.0 or older" if dev == "unknown" else "Phone")
     now = int(time.time())
     try:
-        with _devices_db() as c:
+        with _db() as c:
             c.execute("""INSERT INTO device VALUES (?,?,?,?,?,?,?,?)
                 ON CONFLICT(profile, id) DO UPDATE SET name=excluded.name, version=excluded.version,
                 mode=excluded.mode, ip=excluded.ip, last_seen=excluded.last_seen""",
@@ -169,17 +253,86 @@ def _seen(profile_id: str, request: Request, ip: str) -> None:
         log.warning("device record failed: %r", e)
 
 
-def _device_rows() -> dict[str, list[dict]]:
+def _device_rows(pid: str | None = None) -> dict[str, list[dict]]:
     now = int(time.time())
-    with _devices_db() as c:
+    with _db() as c:
         rows = c.execute("SELECT profile, id, name, version, mode, ip, first_seen, last_seen FROM device "
-                         "ORDER BY last_seen DESC").fetchall()
+                         + ("WHERE profile=? " if pid else "") + "ORDER BY last_seen DESC",
+                         (pid,) if pid else ()).fetchall()
     out: dict[str, list[dict]] = defaultdict(list)
     for prof, dev, name, ver, mode, ip, first, last in rows:
         out[prof].append({"id": dev, "name": name, "version": ver, "mode": mode, "ip": ip,
                           "first_seen": first, "last_seen": last, "ago": now - last,
                           "online": now - last < ONLINE_S and mode in ("car", "testing")})
     return out
+
+
+# ---------------------------------------------------------------- shared
+
+async def _context(cfg: dict, prof: dict, req: dict, tz) -> dict:
+    """Ride context, calendar and the people in this chat, looked up side by side."""
+    loc = req.get("location")
+
+    async def safe(coro, what):
+        try:
+            return await coro
+        except Exception as e:  # a broken calendar or address must never stop a reply
+            log.warning("%s failed: %r", what, e)
+            return []
+
+    info, events, people = await asyncio.gather(
+        ride.describe(cfg, prof, loc, tz),
+        safe(agenda.context(cfg, prof, req.get("calendar"), loc, tz), "calendar"),
+        safe(agenda.people(cfg, prof, req.get("sender") or "", req.get("conversation") or "", loc, tz), "people"))
+    if events:
+        info["calendar"] = events
+    req["_people"] = people
+    return info
+
+
+def _phone_tz(request: Request) -> str | None:
+    return _hdr(request, "x-pillion-tz", 64) or None
+
+
+def _rules(prof: dict) -> dict:
+    """What the phone keeps for itself: which apps, when, and who's blocked."""
+    return {"apps": config.app_rules(prof), "blocked": config.blocked_list(prof)}
+
+
+async def _button_views(prof: dict) -> list[dict]:
+    try:
+        all_states = {s["entity_id"]: s for s in await ha.states(prof)} if prof["buttons"] else {}
+    except Exception as e:
+        log.warning("HA states failed for %s: %r", prof["name"], e)
+        all_states = {}
+    return [ha.button_view(b, all_states.get(b["entity_id"])) for b in prof["buttons"]]
+
+
+async def _entities(prof: dict) -> list[dict]:
+    try:
+        out = [{"entity_id": s["entity_id"], "name": s["attributes"].get("friendly_name", s["entity_id"]),
+                "state": s["state"]}
+               for s in await ha.states(prof) if s["entity_id"].split(".")[0] in ha.DOMAINS]
+    except Exception as e:
+        raise HTTPException(502, f"Home Assistant: {e}")
+    return sorted(out, key=lambda e: e["entity_id"])
+
+
+async def _try(cfg: dict, prof: dict, body: dict, tz, use: str | None) -> JSONResponse | dict:
+    """A made-up message, to see what the AI would offer."""
+    sender = str(body.get("sender") or "Sarah")[:60]
+    req = {
+        "app": "WhatsApp", "conversation": sender, "sender": sender,
+        "messages": [{"sender": sender, "text": str(body.get("text") or "when will you be home?")[:2000]}],
+        "location": body.get("location"),
+    }
+    ride_info = await _context(cfg, prof, req, tz)
+    try:
+        result = await ai.suggest(cfg, prof, req, ride_info, body.get("provider") or None, use=use)
+    except ai.AIError as e:
+        return JSONResponse({"error": str(e), "ride": ride_info}, status_code=502)
+    result["ride"] = ride_info
+    return result
 
 
 # ---------------------------------------------------------------- phone API
@@ -193,17 +346,19 @@ async def health():
 async def hello(auth: tuple = Depends(phone_auth)):
     """The phone checks its settings work."""
     cfg, prof = auth
-    return {"ok": True, "profile": prof["name"], "buttons": len(prof["buttons"]), "apps": config.app_rules(prof)}
+    return {"ok": True, "profile": prof["name"], "buttons": len(prof["buttons"]), **_rules(prof)}
 
 
 @app.post("/api/suggest")
-async def suggest(body: dict, auth: tuple = Depends(phone_auth)):
+async def suggest(body: dict, request: Request, auth: tuple = Depends(phone_auth)):
     """body: {app, conversation, sender, is_group, messages:[{sender,text,ts,me}],
-    location:{lat,lon,speed_mps,bearing}, answers:[{question,answer}]}"""
+    location:{lat,lon,speed_mps,bearing}, answers:[{question,answer}], calendar:[...]}"""
     cfg, prof = auth
     body = dict(body)
+    if config.blocked(prof, body.get("sender") or "", body.get("conversation") or ""):
+        return JSONResponse({"error": "blocked"}, status_code=403)  # the phone drops it quietly
     body["messages"] = remember_and_merge(prof["id"], body)
-    ride_info = await _context(cfg, prof, body.get("location"), body.get("calendar"))
+    ride_info = await _context(cfg, prof, body, ride.zone(cfg, prof, _phone_tz(request)))
     try:
         result = await ai.suggest(cfg, prof, body, ride_info)
     except ai.AIError as e:
@@ -217,14 +372,14 @@ async def suggest(body: dict, auth: tuple = Depends(phone_auth)):
 @app.post("/api/ping")
 async def ping(auth: tuple = Depends(phone_auth)):
     """Heartbeat while Android Auto is connected (or testing). Recording
-    happens in phone_auth. The reply carries the app rules so changes made on
-    the web page reach the phone within a minute."""
-    return {"ok": True, "apps": config.app_rules(auth[1])}
+    happens in phone_auth. The reply carries the rider's rules so changes made
+    on the web page reach the phone within a minute."""
+    return {"ok": True, **_rules(auth[1])}
 
 
 @app.get("/api/apps")
 async def apps(auth: tuple = Depends(phone_auth)):
-    return {"apps": config.app_rules(auth[1])}
+    return _rules(auth[1])
 
 
 @app.post("/api/apps/{key}")
@@ -232,36 +387,28 @@ async def set_app(key: str, body: dict, auth: tuple = Depends(phone_auth)):
     """Mute / unmute one app from the car or the phone: body {"on": bool}."""
     if key not in config.APP_CATALOG:
         raise HTTPException(404, "no such app")
-    pid = auth[1]["id"]
     cfg = config.load()  # fresh copy: edit and save in one go
-    prof = next(p for p in cfg["profiles"] if p["id"] == pid)
+    prof = _prof(cfg, auth[1]["id"])
     prof.setdefault("apps", {}).setdefault(key, {})["on"] = bool(body.get("on"))
     config.save(cfg)
     log.info("%s turned %s %s", prof["name"], config.APP_CATALOG[key]["name"], "on" if body.get("on") else "off")
-    return {"apps": config.app_rules(prof)}
+    return _rules(prof)
 
 
 @app.post("/api/warm")
 async def warm(auth: tuple = Depends(phone_auth)):
-    """Android Auto just connected: load the Ollama model now so the first
-    message doesn't wait for it."""
-    asyncio.create_task(ai.warm(auth[0]))
-    asyncio.create_task(agenda.prefetch(auth[0]))  # calendars too
+    """Android Auto just connected: load the Ollama model and download the
+    calendars now so the first message doesn't wait for them."""
+    asyncio.create_task(ai.warm(*auth))
+    asyncio.create_task(agenda.prefetch(*auth))
     return {"ok": True}
 
 
-async def _context(cfg: dict, prof: dict, loc: dict | None, phone_events: list | None) -> dict:
-    """Ride context plus calendar, looked up side by side."""
-    async def cal():
-        try:
-            return await agenda.context(cfg, prof, phone_events, loc, ride.zone(cfg))
-        except Exception as e:  # a broken calendar must never stop a reply
-            log.warning("calendar context failed: %r", e)
-            return []
-    info, events = await asyncio.gather(ride.describe(cfg, prof, loc), cal())
-    if events:
-        info["calendar"] = events
-    return info
+@app.post("/api/login-link")
+async def phone_login_link(request: Request, auth: tuple = Depends(phone_auth)):
+    """'My settings' in the phone app: a one-time link that opens the rider's
+    settings page already signed in."""
+    return _make_link(auth[0], request, auth[1]["id"])
 
 
 @app.post("/api/sent")
@@ -271,18 +418,9 @@ async def sent(body: dict, auth: tuple = Depends(phone_auth)):
     return {"ok": True}
 
 
-async def _button_views(cfg: dict, prof: dict) -> list[dict]:
-    try:
-        all_states = {s["entity_id"]: s for s in await ha.states(cfg)} if prof["buttons"] else {}
-    except Exception as e:
-        log.warning("HA states failed: %r", e)
-        all_states = {}
-    return [ha.button_view(b, all_states.get(b["entity_id"])) for b in prof["buttons"]]
-
-
 @app.get("/api/buttons")
 async def buttons(auth: tuple = Depends(phone_auth)):
-    return {"buttons": await _button_views(*auth)}
+    return {"buttons": await _button_views(auth[1])}
 
 
 @app.post("/api/buttons/{button_id}")
@@ -293,7 +431,7 @@ async def press(button_id: str, body: dict | None = None, auth: tuple = Depends(
     btn = next((b for b in prof["buttons"] if b["id"] == button_id), None)
     if not btn:
         raise HTTPException(404, "no such button")
-    st = await ha.state(cfg, btn["entity_id"])
+    st = await ha.state(prof, btn["entity_id"])
     view = ha.button_view(btn, st)
     if not view["action"]:
         raise HTTPException(409, f"nothing to do while it is {view['state']}")
@@ -301,116 +439,249 @@ async def press(button_id: str, body: dict | None = None, auth: tuple = Depends(
     if wanted and wanted != view["action"]["service"]:
         raise HTTPException(409, f"it is already {view['state']}")
     log.info("%s pressed %s (%s)", prof["name"], btn["entity_id"], view["action"]["service"])
-    await ha.call(cfg, btn["entity_id"].split(".")[0], view["action"]["service"], btn["entity_id"])
+    await ha.call(prof, btn["entity_id"].split(".")[0], view["action"]["service"], btn["entity_id"])
     await asyncio.sleep(1.0)
-    return {"button": ha.button_view(btn, await ha.state(cfg, btn["entity_id"]))}
+    return {"button": ha.button_view(btn, await ha.state(prof, btn["entity_id"]))}
 
 
-# ---------------------------------------------------------------- settings page
+# ---------------------------------------------------------------- icons
+
+@app.get("/favicon.svg", include_in_schema=False)
+@app.get("/favicon.ico", include_in_schema=False)
+@app.get("/rider/favicon.svg", include_in_schema=False)
+async def favicon():
+    # No sign-in needed: it's just the icon, and browsers fetch it without asking.
+    return FileResponse(STATIC / "favicon.svg", media_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ---------------------------------------------------------------- rider page (public)
+
+def _rider_rev(prof: dict) -> str:
+    return hashlib.sha256(json.dumps({k: prof[k] for k in config.RIDER_KEYS}, sort_keys=True).encode()).hexdigest()[:16]
+
+
+@app.get("/rider")
+@app.get("/rider/")
+async def rider_page():
+    return FileResponse(STATIC / "rider.html")
+
+
+@app.get("/rider/login")
+async def rider_login(t: str, request: Request):
+    ip = _client_ip(request)
+    if _too_many_failures(ip):
+        raise HTTPException(429, "too many attempts, try later")
+    with _db() as c:
+        row = c.execute("SELECT profile, expires FROM login WHERE hash=?", (_h(t),)).fetchone()
+        c.execute("DELETE FROM login WHERE hash=?", (_h(t),))  # one use only
+        if not row or row[1] < time.time():
+            _failures[ip].append(time.time())
+            return RedirectResponse("/rider?link=expired", status_code=303)
+        sid = secrets.token_urlsafe(32)
+        c.execute("INSERT INTO session VALUES (?,?,?,?,?)",
+                  (_h(sid), row[0], int(time.time()), int(time.time()) + SESSION_DAYS * 86400,
+                   _hdr(request, "user-agent", 120)))
+    resp = RedirectResponse("/rider", status_code=303)
+    resp.set_cookie(COOKIE, sid, max_age=SESSION_DAYS * 86400, path="/rider", httponly=True,
+                    secure=_https(request), samesite="strict")
+    log.info("rider %s signed in from %s", row[0], ip)
+    return resp
+
+
+@app.get("/rider/api/me")
+async def rider_me(auth: tuple = Depends(rider_auth)):
+    cfg, prof, _ = auth
+    sys_ai = cfg["ai"]
+    primary = next((p for p in sys_ai["providers"] if p["id"] == sys_ai.get("primary")), None)
+    return {
+        "profile": config.rider_view(prof),
+        "rev": _rider_rev(prof),
+        "presets": config.PROVIDER_PRESETS,
+        "apps": {k: {"name": v["name"], "tested": v["tested"]} for k, v in config.APP_CATALOG.items()},
+        "system": {
+            "ai_available": bool(prof["admin"].get("allow_system_ai", True) and primary),
+            "ai_name": f"{primary['name']} ({primary['model']})" if primary else "",
+            "timezone": cfg.get("timezone") or "UTC",
+            "geocoder": cfg["calendar"].get("geocoder", "osm"),
+        },
+        "devices": _device_rows(prof["id"]).get(prof["id"], []),
+    }
+
+
+@app.put("/rider/api/me")
+async def rider_save(body: dict, auth: tuple = Depends(rider_auth)):
+    _, prof, _ = auth
+    if body.get("_rev") != _rider_rev(prof):
+        raise HTTPException(409, "Your settings were changed somewhere else (the phone, the car or another "
+                                 "browser) since this page was opened. Reload to see them; edits here will be lost.")
+    cfg = config.load()  # fresh copy: edit and save in one go
+    i = next(i for i, p in enumerate(cfg["profiles"]) if p["id"] == prof["id"])
+    cfg["profiles"][i] = config.apply_rider_update(cfg["profiles"][i], body.get("profile") or {})
+    config.save(cfg)
+    ride.forget_zones(cfg["profiles"][i])
+    log.info("rider %s saved their settings", cfg["profiles"][i]["name"])
+    return {"ok": True, "rev": _rider_rev(cfg["profiles"][i])}
+
+
+@app.post("/rider/api/test")
+async def rider_test(body: dict, auth: tuple = Depends(rider_auth)):
+    cfg, prof, _ = auth
+    return await _try(cfg, prof, body, ride.zone(cfg, prof, body.get("timezone")), None)
+
+
+@app.get("/rider/api/entities")
+async def rider_entities(auth: tuple = Depends(rider_auth)):
+    return {"entities": await _entities(auth[1])}
+
+
+@app.get("/rider/api/calendar")
+async def rider_calendar(request: Request, auth: tuple = Depends(rider_auth)):
+    cfg, prof, _ = auth
+    tz = ride.zone(cfg, prof, request.query_params.get("tz"))
+    return {"events": await agenda.preview(cfg, prof, tz)}
+
+
+@app.post("/rider/api/link")
+async def rider_link(request: Request, auth: tuple = Depends(rider_auth)):
+    """Sign in on another device (QR code)."""
+    return _make_link(auth[0], request, auth[1]["id"])
+
+
+@app.delete("/rider/api/devices/{device_id}")
+async def rider_forget_device(device_id: str, auth: tuple = Depends(rider_auth)):
+    with _db() as c:
+        c.execute("DELETE FROM device WHERE profile=? AND id=?", (auth[1]["id"], device_id))
+    return {"ok": True}
+
+
+@app.post("/rider/api/logout")
+async def rider_logout(auth: tuple = Depends(rider_auth)):
+    with _db() as c:
+        c.execute("DELETE FROM session WHERE hash=?", (auth[2],))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/rider")
+    return resp
+
+
+@app.post("/rider/api/logout-all")
+async def rider_logout_all(auth: tuple = Depends(rider_auth)):
+    with _db() as c:
+        c.execute("DELETE FROM session WHERE profile=?", (auth[1]["id"],))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/rider")
+    return resp
+
+
+# ---------------------------------------------------------------- admin page (home network)
+
+SYSTEM_KEYS = ("public_url", "ai", "eta", "calendar", "timezone")
+
+
+def _system_rev(cfg: dict) -> str:
+    return hashlib.sha256(json.dumps({k: cfg[k] for k in SYSTEM_KEYS}, sort_keys=True).encode()).hexdigest()[:16]
+
 
 @app.get("/")
 async def index(_: dict = Depends(admin_auth)):
     return FileResponse(STATIC / "index.html")
 
 
-@app.get("/favicon.svg", include_in_schema=False)
-@app.get("/favicon.ico", include_in_schema=False)
-async def favicon():
-    # No login needed: it's just the icon, and browsers fetch it without asking.
-    return FileResponse(STATIC / "favicon.svg", media_type="image/svg+xml",
-                        headers={"Cache-Control": "public, max-age=86400"})
+@app.get("/admin/state")
+async def admin_state(cfg: dict = Depends(admin_auth)):
+    devs = _device_rows()
+    with _db() as c:
+        signed_in = dict(c.execute("SELECT profile, COUNT(*) FROM session WHERE expires > ? GROUP BY profile",
+                                   (int(time.time()),)).fetchall())
+    return {
+        "system": config.masked({k: cfg[k] for k in SYSTEM_KEYS}),
+        "rev": _system_rev(cfg),
+        "presets": config.PROVIDER_PRESETS,
+        "riders": [{
+            "id": p["id"], "name": p["name"], "api_token": p["api_token"], "admin": p["admin"],
+            "ai_mode": p["ai"].get("mode", "system"), "ha": bool(p["ha"].get("url")),
+            "timezone": p.get("timezone") or "", "devices": devs.get(p["id"], []),
+            "browsers": signed_in.get(p["id"], 0),
+        } for p in cfg["profiles"]],
+    }
 
 
-@app.get("/admin/config")
-async def get_config(cfg: dict = Depends(admin_auth)):
-    return {"config": config.masked(cfg), "presets": config.PROVIDER_PRESETS, "rev": config.revision(),
-            "apps": {k: {"name": v["name"], "tested": v["tested"]} for k, v in config.APP_CATALOG.items()}}
+@app.put("/admin/system")
+async def admin_system(body: dict, cfg: dict = Depends(admin_auth)):
+    if body.get("_rev") != _system_rev(cfg):
+        raise HTTPException(409, "System settings were changed in another tab. Reload the page.")
+    new = config.unmask({k: body["system"][k] for k in SYSTEM_KEYS if k in (body.get("system") or {})},
+                        {k: cfg[k] for k in SYSTEM_KEYS})
+    for k, v in new.items():
+        cfg[k] = config._merge(config.DEFAULTS[k], v) if isinstance(v, dict) else v
+    config.save(cfg)
+    return {"ok": True}
 
 
-@app.put("/admin/config")
-async def put_config(body: dict, cfg: dict = Depends(admin_auth)):
-    # A page opened before a change from the car/phone (e.g. muting an app)
-    # must not quietly undo it.
-    rev = body.pop("_rev", None)
-    if rev is not None and rev != config.revision():
-        raise HTTPException(409, "Settings were changed from a phone or the car since this page was opened. "
-                                 "Reload the page (your unsaved edits here will be lost).")
-    new = config.unmask(body, cfg)
-    # Phone keys are made here, never taken from the browser.
-    old_tokens = {p["id"]: p["api_token"] for p in cfg["profiles"]}
-    profiles = []
-    for p in new.get("profiles") or []:
-        p = config._merge(config.PROFILE_DEFAULTS, p)
-        if not p.get("id"):
-            p["id"] = secrets.token_hex(4)
-        p["api_token"] = old_tokens.get(p["id"]) or secrets.token_urlsafe(32)
-        profiles.append(p)
-    if not profiles:
-        raise HTTPException(400, "keep at least one rider")
-    new["profiles"] = profiles
-    config.save(config._merge(config.DEFAULTS, new))
-    ride._zone_cache["at"] = 0
-    return {"ok": True, "rev": config.revision()}
+@app.post("/admin/riders")
+async def admin_add_rider(body: dict, cfg: dict = Depends(admin_auth)):
+    p = config.new_profile(str(body.get("name") or "Rider")[:60])
+    cfg["profiles"].append(config._merge(config.PROFILE_DEFAULTS, p))
+    config.save(cfg)
+    return {"id": p["id"]}
 
 
-@app.post("/admin/profiles/{profile_id}/new-key")
-async def new_key(profile_id: str, cfg: dict = Depends(admin_auth)):
-    prof = next((p for p in cfg["profiles"] if p["id"] == profile_id), None)
+@app.patch("/admin/riders/{pid}")
+async def admin_update_rider(pid: str, body: dict, cfg: dict = Depends(admin_auth)):
+    prof = _prof(cfg, pid)
+    if not prof:
+        raise HTTPException(404, "no such rider")
+    if "name" in body:
+        prof["name"] = str(body["name"] or "Rider")[:60]
+    for k in ("allow_system_ai", "allow_lan"):
+        if k in (body.get("admin") or {}):
+            prof["admin"][k] = bool(body["admin"][k])
+    config.save(cfg)
+    ride.forget_zones(prof)
+    return {"ok": True}
+
+
+@app.delete("/admin/riders/{pid}")
+async def admin_remove_rider(pid: str, cfg: dict = Depends(admin_auth)):
+    if not _prof(cfg, pid):
+        raise HTTPException(404, "no such rider")
+    cfg["profiles"] = [p for p in cfg["profiles"] if p["id"] != pid]
+    config.save(cfg)
+    with _db() as c:
+        c.execute("DELETE FROM session WHERE profile=?", (pid,))
+        c.execute("DELETE FROM login WHERE profile=?", (pid,))
+        c.execute("DELETE FROM device WHERE profile=?", (pid,))
+    return {"ok": True}
+
+
+@app.post("/admin/riders/{pid}/new-key")
+async def admin_new_key(pid: str, cfg: dict = Depends(admin_auth)):
+    prof = _prof(cfg, pid)
     if not prof:
         raise HTTPException(404, "no such rider")
     prof["api_token"] = secrets.token_urlsafe(32)
     config.save(cfg)
-    return {"api_token": prof["api_token"], "rev": config.revision()}
+    return {"api_token": prof["api_token"]}
 
 
-@app.get("/admin/devices")
-async def devices(cfg: dict = Depends(admin_auth)):
-    rows = _device_rows()
-    return {"devices": {p["id"]: rows.get(p["id"], []) for p in cfg["profiles"]}, "online_s": ONLINE_S}
+@app.post("/admin/riders/{pid}/link")
+async def admin_link(pid: str, request: Request, cfg: dict = Depends(admin_auth)):
+    """A sign-in link for a rider's settings page (to send them, or to open
+    their page yourself)."""
+    if not _prof(cfg, pid):
+        raise HTTPException(404, "no such rider")
+    return _make_link(cfg, request, pid)
 
 
-@app.delete("/admin/devices/{profile_id}/{device_id}")
-async def forget_device(profile_id: str, device_id: str, _: dict = Depends(admin_auth)):
-    with _devices_db() as c:
-        c.execute("DELETE FROM device WHERE profile=? AND id=?", (profile_id, device_id))
+@app.delete("/admin/devices/{pid}/{device_id}")
+async def admin_forget_device(pid: str, device_id: str, _: dict = Depends(admin_auth)):
+    with _db() as c:
+        c.execute("DELETE FROM device WHERE profile=? AND id=?", (pid, device_id))
     return {"ok": True}
 
 
-@app.get("/admin/calendar/{profile_id}")
-async def calendar_preview(profile_id: str, cfg: dict = Depends(admin_auth)):
-    """What the rider's calendar links show right now (phone calendars only
-    arrive with real messages)."""
-    prof = next((p for p in cfg["profiles"] if p["id"] == profile_id), None)
-    if not prof:
-        raise HTTPException(404, "no such rider")
-    return {"events": await agenda.preview(cfg, prof)}
-
-
-@app.get("/admin/entities")
-async def entities(cfg: dict = Depends(admin_auth)):
-    try:
-        out = [{"entity_id": s["entity_id"], "name": s["attributes"].get("friendly_name", s["entity_id"]),
-                "state": s["state"]}
-               for s in await ha.states(cfg) if s["entity_id"].split(".")[0] in ha.DOMAINS]
-    except Exception as e:
-        raise HTTPException(502, f"Home Assistant: {e}")
-    return {"entities": sorted(out, key=lambda e: e["entity_id"])}
-
-
 @app.post("/admin/test")
-async def test(body: dict, cfg: dict = Depends(admin_auth)):
-    """Try a made-up message against one AI connection (or the usual chain)."""
-    prof = next((p for p in cfg["profiles"] if p["id"] == body.get("profile")), cfg["profiles"][0])
-    sender = body.get("sender") or "Sarah"
-    req = {
-        "app": "WhatsApp", "conversation": sender, "sender": sender,
-        "messages": [{"sender": sender, "text": body.get("text") or "when will you be home?"}],
-        "answers": body.get("answers", []),
-    }
-    ride_info = await _context(cfg, prof, body.get("location"), body.get("calendar"))
-    try:
-        result = await ai.suggest(cfg, prof, req, ride_info, body.get("provider") or None)
-    except ai.AIError as e:
-        return JSONResponse({"error": str(e), "ride": ride_info}, status_code=502)
-    result["ride"] = ride_info
-    return result
+async def admin_test(body: dict, cfg: dict = Depends(admin_auth)):
+    """Try the system's AI connections with a made-up message (as one rider)."""
+    prof = _prof(cfg, body.get("rider") or "") or cfg["profiles"][0]
+    return await _try(cfg, prof, body, ride.zone(cfg, prof), "system")

@@ -1,37 +1,39 @@
-"""Home Assistant over its REST API. The phone never sees the HA token."""
+"""Each rider's own Home Assistant, over its REST API. The phone never sees the HA token."""
 from __future__ import annotations
 
-import httpx
+from . import netguard
 
 
 class HAError(Exception):
     pass
 
 
-def _client(cfg: dict) -> httpx.AsyncClient:
-    h = cfg["ha"]
+def _client(prof: dict):
+    """The rider's own Home Assistant. Riders without home-network rights must
+    use a public address (Nabu Casa, Cloudflare Tunnel, ...)."""
+    h = prof["ha"]
     if not h.get("url") or not h.get("token"):
         raise HAError("Home Assistant is not set up")
-    return httpx.AsyncClient(base_url=h["url"].rstrip("/"), timeout=8,
-                             headers={"Authorization": f"Bearer {h['token']}"})
+    return netguard.client(prof["admin"]["allow_lan"], base_url=h["url"].rstrip("/"), timeout=8,
+                           headers={"Authorization": f"Bearer {h['token']}"})
 
 
-async def states(cfg: dict) -> list[dict]:
-    async with _client(cfg) as c:
+async def states(prof: dict) -> list[dict]:
+    async with _client(prof) as c:
         r = await c.get("/api/states")
         r.raise_for_status()
         return r.json()
 
 
-async def state(cfg: dict, entity_id: str) -> dict:
-    async with _client(cfg) as c:
+async def state(prof: dict, entity_id: str) -> dict:
+    async with _client(prof) as c:
         r = await c.get(f"/api/states/{entity_id}")
         r.raise_for_status()
         return r.json()
 
 
-async def call(cfg: dict, domain: str, service: str, entity_id: str) -> None:
-    async with _client(cfg) as c:
+async def call(prof: dict, domain: str, service: str, entity_id: str) -> None:
+    async with _client(prof) as c:
         r = await c.post(f"/api/services/{domain}/{service}", json={"entity_id": entity_id})
         if r.status_code >= 400:
             raise HAError(f"{r.status_code}: {r.text[:200]}")

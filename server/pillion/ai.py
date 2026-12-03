@@ -15,7 +15,8 @@ import time
 from typing import Any
 
 import anthropic
-import httpx
+
+from . import netguard
 
 log = logging.getLogger("pillion.ai")
 
@@ -76,6 +77,10 @@ towards an upcoming event's place (rider_heading_that_way, or would_arrive close
 to its start), they may be on their way there: offer that as one reply or ask \
 ("Are you heading to the dentist?"), never as the only option, never as certain. \
 Use would_arrive / minutes_by_road for times to that place.
+- what_the_rider_knows_about_them may include their_place (distance, \
+rider_heading_that_way, minutes_by_road). If the rider is riding towards the \
+sender's place, they may be coming to them: offer that as one option ("On my \
+way to you, about 20 min"), not as certain.
 - Calendar details are private. Share an event's name or place only if it suits \
 who is asking (partner, family, close friend); with work contacts or groups say \
 "at an appointment" or similar. Never reveal "Private appointment" details.
@@ -105,8 +110,13 @@ def _new_words(req: dict) -> int:
 def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
     persona = prof["persona"]
     sender = req.get("sender") or "Someone"
-    notes = [c["notes"] for c in persona.get("contacts", [])
-             if c.get("match") and c["match"].lower() in (sender + " " + (req.get("conversation") or "")).lower()]
+    # People in this chat the rider wrote notes about (and where they live,
+    # relative to the rider), worked out by the caller; else just the notes.
+    people = req.get("_people")
+    if people is None:
+        hay = (sender + " " + (req.get("conversation") or "")).lower()
+        people = [{"name": c["match"], "notes": c.get("notes", "")} for c in persona.get("contacts", [])
+                  if c.get("match") and not c.get("blocked") and c["match"].lower() in hay]
     payload = {
         "rider": {"name": prof.get("name") or "the rider",
                   "about": persona.get("about", ""), "style": persona.get("style", "")},
@@ -115,7 +125,7 @@ def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
             "conversation": req.get("conversation"),
             "is_group": bool(req.get("is_group")),
             "from": sender,
-            "what_the_rider_knows_about_them": notes,
+            "what_the_rider_knows_about_them": people,
             "messages_oldest_first": [
                 {"from": "Rider (me)" if m.get("me") else m.get("sender", sender), "text": m.get("text", ""),
                  "time": m.get("time")}
@@ -155,12 +165,12 @@ def _parse(text: str) -> dict:
 
 
 # A small context loads far faster than a model's default (55 s -> 9.5 s for
-# a 9B model with a 64K default on 2x P40). Warm-up and requests must use the
+# a 9B model with a 64K default on older 24 GB GPUs). Warm-up and requests must use the
 # same value or Ollama reloads the model between them.
 OLLAMA_CTX = 8192
 
 
-async def _ollama(p: dict, system: str, user: str, timeout: float) -> str:
+async def _ollama(p: dict, system: str, user: str, timeout: float, allow_lan: bool) -> str:
     body = {
         "model": p["model"],
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -170,7 +180,7 @@ async def _ollama(p: dict, system: str, user: str, timeout: float) -> str:
         "keep_alive": "60m",
         "options": {"temperature": 0.6, "num_ctx": OLLAMA_CTX},
     }
-    async with httpx.AsyncClient(timeout=timeout) as c:
+    async with netguard.client(allow_lan, timeout=timeout) as c:
         r = await c.post(p["base_url"].rstrip("/") + "/api/chat", json=body)
         if r.status_code == 400 and "think" in r.text:
             body.pop("think")  # model doesn't support the switch
@@ -179,7 +189,7 @@ async def _ollama(p: dict, system: str, user: str, timeout: float) -> str:
         return r.json()["message"]["content"]
 
 
-async def _anthropic(p: dict, system: str, user: str, timeout: float) -> str:
+async def _anthropic(p: dict, system: str, user: str, timeout: float, allow_lan: bool) -> str:
     client = anthropic.AsyncAnthropic(api_key=p.get("api_key") or None, timeout=timeout, max_retries=0)
     resp = await client.beta.messages.create(
         model=p["model"] or "claude-opus-5-5",
@@ -196,7 +206,7 @@ async def _anthropic(p: dict, system: str, user: str, timeout: float) -> str:
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
-async def _openai(p: dict, system: str, user: str, timeout: float) -> str:
+async def _openai(p: dict, system: str, user: str, timeout: float, allow_lan: bool) -> str:
     headers = {"Content-Type": "application/json"}
     if p.get("api_key"):
         headers["Authorization"] = f"Bearer {p['api_key']}"
@@ -206,7 +216,7 @@ async def _openai(p: dict, system: str, user: str, timeout: float) -> str:
         "response_format": {"type": "json_object"},
         "temperature": 0.6,
     }
-    async with httpx.AsyncClient(timeout=timeout) as c:
+    async with netguard.client(allow_lan, timeout=timeout) as c:
         r = await c.post(p["base_url"].rstrip("/") + "/chat/completions", json=body, headers=headers)
         if r.status_code == 400 and "response_format" in r.text:
             body.pop("response_format")
@@ -269,31 +279,43 @@ def _hm(s: str) -> set[str]:
 CALLERS = {"ollama": _ollama, "anthropic": _anthropic, "openai": _openai}
 
 
-async def run_provider(p: dict, system: str, user: str, timeout: float) -> dict:
+async def run_provider(p: dict, system: str, user: str, timeout: float, allow_lan: bool) -> dict:
     caller = CALLERS.get(p.get("type"))
     if not caller:
         raise AIError(f"unknown provider type {p.get('type')}")
     t0 = time.monotonic()
-    raw = await caller(p, system, user, timeout)
+    raw = await caller(p, system, user, timeout, allow_lan)
     out = _parse(raw)
     out["provider"] = p.get("name") or p.get("id")
     out["seconds"] = round(time.monotonic() - t0, 2)
     return out
 
 
-async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str | None = None) -> dict:
-    ai = cfg["ai"]
-    providers = {p["id"]: p for p in ai["providers"]}
+def connections(cfg: dict, prof: dict, use: str | None = None) -> tuple[dict, bool]:
+    """Which AI settings this rider's replies come from: the system's or
+    their own. Returns (ai settings, may use LAN addresses)."""
+    use = use or prof["ai"].get("mode", "system")
+    if use == "own":
+        return prof["ai"], prof["admin"]["allow_lan"]
+    if not prof["admin"].get("allow_system_ai", True):
+        raise AIError("this rider can't use the system's AI; set up your own on your settings page")
+    return cfg["ai"], True  # the admin's own connections
+
+
+async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str | None = None,
+                  use: str | None = None) -> dict:
+    ai, allow_lan = connections(cfg, prof, use)
+    providers = {p["id"]: p for p in ai.get("providers", [])}
     order = [provider_id] if provider_id else [ai.get("primary"), ai.get("fallback")]
     order = [i for i in dict.fromkeys(order) if i and i in providers]
     if not order:
-        raise AIError("no AI connection set up - add one in the Pillion web page")
+        raise AIError("no AI connection set up yet")
     system = SYSTEM_PROMPT.format(count=prof["replies"]["count"], language=prof["replies"]["language"])
     user = build_user_prompt(req, ride, prof)
     errors = []
     for pid in order:
         try:
-            out = await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15))
+            out = await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15), allow_lan)
             if _new_words(req) <= LONG_WORDS:
                 out["summary"] = ""  # short: the phone reads it as is
             return _drop_made_up_times(out, ride)
@@ -303,12 +325,17 @@ async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str
     raise AIError("; ".join(errors))
 
 
-async def warm(cfg: dict) -> None:
-    for pid in (cfg["ai"].get("primary"), cfg["ai"].get("fallback")):
-        p = next((x for x in cfg["ai"]["providers"] if x["id"] == pid), None)
+async def warm(cfg: dict, prof: dict) -> None:
+    """Load the Ollama model(s) this rider's replies will use."""
+    try:
+        ai, allow_lan = connections(cfg, prof)
+    except AIError:
+        return
+    for pid in (ai.get("primary"), ai.get("fallback")):
+        p = next((x for x in ai.get("providers", []) if x["id"] == pid), None)
         if p and p.get("type") == "ollama":
             try:
-                async with httpx.AsyncClient(timeout=120) as c:
+                async with netguard.client(allow_lan, timeout=120) as c:
                     await c.post(p["base_url"].rstrip("/") + "/api/generate",
                                  json={"model": p["model"], "keep_alive": "60m",
                                        "options": {"num_ctx": OLLAMA_CTX}})

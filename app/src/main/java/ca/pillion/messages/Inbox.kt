@@ -131,6 +131,7 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
                 }
                 _ready.tryEmit(id)
             } catch (e: Exception) {
+                if (e.message == "blocked") { dismiss(id); return@launch } // the server knows them as blocked
                 Log.w(TAG, "suggest failed", e)
                 set(id) { it.copy(phase = Phase.FAILED, error = e.message ?: e.javaClass.simpleName) }
                 get(id)?.let { conv ->

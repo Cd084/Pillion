@@ -9,3 +9,7 @@ key.properties
 *.jks
 .idea/
 dist/
+
+# Local, personal deploy settings
+server/.deploy.env
+server/stack.local.yml

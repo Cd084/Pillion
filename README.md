@@ -1,145 +1,221 @@
 # Pillion
 
-Answer messages and control your home from an Android Auto screen without a
-microphone. Built for motorcycles, and works in a car too.
+**Answer messages and run your smart home from an Android Auto screen, without
+a microphone.** Pillion was built for motorcycles with Android Auto displays,
+where riders wear earbuds but have no mic and can't type. It works just as well
+in a car.
 
-When a message arrives in one of the rider's switched-on apps while Android Auto
-is connected:
+When a message arrives, Pillion tells you who it's from. Tap **Read it** to hear
+it. An AI then suggests a few replies that fit what you're doing: where you are,
+whether you're heading home, your ETA, and what's in your calendar. Tap one and
+confirm with a big **YES**, and the reply is sent through the app the message
+came from.
 
-1. You hear **"New WhatsApp message from Sarah"** in your earbuds, and the car
-   screen shows big **Read it** / **Reply** buttons. For a long message you get
-   **Summary** / **Read all**; after the summary you're asked if you want it all.
-2. Meanwhile the phone sends the chat thread, your GPS fix and what's in your
-   calendar to your **Pillion server** at home. The server adds ride context
-   (moving? heading home? ETA by road? heading towards an upcoming appointment?)
-   and asks an AI for a few reply options, plus a summary if the message is long.
-   Some options can be questions back to you, like "Are you going to Sarah's first?".
-3. After the message is read, the options are read out.
-4. You tap an option, then **YES** or **NO**. The reply is sent through the
-   messaging app's own notification reply, the same way a smartwatch replies.
+```
+"New WhatsApp message from Sarah."                         [ Read it ]  [ Reply ]
+"Sarah says: when will you be home?"
+"Option 1: On my way, home around 5:45.
+ Option 2: Just leaving the dentist, home in about 30 min.
+ Option 3, a question: Are you stopping for groceries first?"
+                                                       [1] [2] [3] → [ YES ] [ NO ]
+```
 
-The phone app can switch to the old "read everything straight away" or to
-silent, and has a choice of voice and speed.
+## What it does
 
-### Calendars
+- **Reads incoming messages** from WhatsApp, Google/Samsung Messages and Slack.
+  Teams, Signal, Telegram, Messenger and Discord are listed but not yet tested.
+- **Announces before reading.** You hear "New message from Sarah" and decide
+  whether to listen. Long messages offer a **summary** first.
+- **Suggests replies** using the chat history and what it knows about the ride:
+  - whether you're moving and which way you're heading
+  - your time by road to home or to an appointment
+  - your Home Assistant zones
+  - your calendar ("on my way to the dentist")
+  - your notes about the person, including where they live ("on my way to you")
 
-Replies can use what the rider has on: "On my way to the dentist, there about
-5:45" when they're riding towards an appointment's address. The AI offers it as
-one option, never as fact, and keeps details to people it suits (work chats get
-"at an appointment"); events marked private are never described.
+  Some suggestions are questions back to you ("Are you heading to Sarah's
+  first?"). Your answer gives better replies.
+- **Sends replies** through the messaging app's own notification reply, the same
+  way a smartwatch does. Nothing is sent without your tap and a YES.
+- **Home Assistant buttons** on the car screen: garage door, lights, scripts,
+  scenes. Each tap does the sensible thing, such as opening the garage if it's
+  closed. A button can be set to ask YES/NO first.
+- **Per-app rules:** turn an app off, or limit it to hours such as Teams only
+  Monday to Friday, 8 to 5. There's a quick on/off switch in the car.
+- **Blocked people:** their messages are never read, never answered and never
+  leave the phone.
+- **Voices:** pick any text-to-speech voice installed on the phone, and its speed.
 
-- **The phone's calendars**: anything syncing to the phone (Google, Outlook
-  app, shared calendars). Untick ones you don't want in the phone app.
-- **Calendar links (ICS)** on the server's web page for anything not on the
-  phone: a Google calendar's secret iCal address, a published Outlook calendar.
-- Event addresses are turned into map points with OpenStreetMap (free; the
-  address is sent to openstreetmap.org) or Google, or this can be turned off.
+## How it fits together
 
-### Which apps, and when
+```
+ Android Auto screen ─── Pillion app (phone) ─── HTTPS ─── Pillion server ─── AI (Ollama, Claude, OpenAI, ...)
+   big buttons            reads notifications                 settings            Home Assistant (per rider)
+                          speaks via earbuds                   history             calendars, maps, routes
+                          GPS, calendars
+```
 
-Each rider chooses on the server's web page which apps are read: WhatsApp,
-Messages (Google or Samsung), Slack, and, not yet tried, Teams, Signal, Telegram,
-Facebook Messenger and Discord. Each app can be limited to certain days and hours,
-e.g. Teams only Mon-Fri 08:00-17:00 (overnight ranges like 22:00-06:00 work too).
-Messages outside those hours stay on the phone as normal and are never sent to the
-AI. The **Apps** tile in the car, and the phone app, have a quick on/off switch
-for each app.
+- **The phone app** (`app/`, Kotlin): reads message notifications, speaks
+  through your earbuds, and shows the Android Auto screens (Car App Library).
+  It sends a message's text, your GPS fix and upcoming calendar events to the
+  server only when a message arrives.
+- **The server** (`server/`, Python/FastAPI, Docker): holds the settings and
+  chat history, works out the ride context, asks the AI, and talks to Home
+  Assistant. One server serves many riders, wherever they live.
 
-The home screen in Android Auto also has **Home Assistant buttons** (garage
-door, lights, ...). Each tap does the sensible thing, for example opening the
-garage if it's closed. Buttons can ask YES/NO first.
+## Riders and pages
 
-## Parts
+Pillion is multi-rider. The person running the server is the admin.
 
-| Folder | What |
-|---|---|
-| `server/` | Python/FastAPI. Web settings page, AI connections, Home Assistant, chat history. Runs in Docker. |
-| `app/` | Android app (Kotlin). Notification listener, text-to-speech, GPS, Android Auto screens (Car App Library, IoT category). |
+- **Admin page** (`/`): home network only, password protected.
+  - Add riders and manage each rider's phone key.
+  - See which phones are online.
+  - Set up the system's AI connections.
+  - Set system defaults: routing, place lookup, the public address.
+  - Per rider, choose whether they may use the system AI and whether they may
+    use home-network addresses.
+- **Rider page** (`/rider`): each rider's own settings, reachable from anywhere.
+  - Name, time zone, reply language and style
+  - **People**: notes, address, blocked
+  - **Apps** and their hours
+  - **Calendars**
+  - **AI**: the system's, or their own Ollama, Claude, GitHub Models, OpenAI,
+    Gemini, Groq, OpenRouter or any OpenAI-compatible service
+  - **Their own Home Assistant**, buttons and home location
+  - **Try it**: a test box that shows the reply options for a made-up message
+  - Their phones
+  - Signing in on another device
+
+  Riders sign in without passwords: tap **Open my settings** in the phone app.
+  The link signs you in once and expires after 10 minutes. On a computer, sign in
+  on the phone first, then scan the QR code from "Sign in on another device".
 
 ## AI connections
 
-Set them up in the server's web page. Pick one to use first and one as a fallback.
+| Kind | Notes |
+|---|---|
+| **Ollama** (your own) | Small models (4–9B) answer in about 5–10 s when warm. The phone asks the server to load the model as soon as Android Auto connects. |
+| **Claude** (Anthropic API key) | Default `claude-opus-5-5` at low effort. |
+| **GitHub Models** | A GitHub token with `models:read`. GitHub Copilot has no public chat API; this is the closest equivalent. |
+| **OpenAI-compatible** | OpenAI, Gemini, Groq, OpenRouter, LM Studio, LiteLLM, … |
 
-- **Ollama**: your own server. Warm 4–9B models answer in about 5 s on 2× P40. The phone
-  asks the server to load the model as soon as Android Auto connects.
-- **Claude** (Anthropic API key). Default model `claude-opus-5-5` at low effort,
-  with Anthropic's server-side refusal fallback turned on.
-- **GitHub Models**: uses a GitHub token with `models:read`. GitHub Copilot has
-  no public chat API, so this is the closest equivalent.
-- **Any OpenAI-compatible service**: OpenAI, Gemini, Groq, OpenRouter, LM Studio, LiteLLM.
-
-The "Try it" box on the web page sends a made-up message and shows the options
-and timing, so you can compare connections.
+Each rider or the admin picks one connection to use first and one to fall back
+on. A guard drops replies that invent times when there's no real route time or
+calendar time to back them up.
 
 ## Running the server
 
 ```sh
 cd server
-docker compose up -d --build      # http://<host>:8686
+PILLION_ADMIN_PASSWORD=change-me docker compose up -d --build     # http://<host>:8686
 ```
 
-Set `PILLION_ADMIN_PASSWORD` to protect the settings page (HTTP basic auth, any
-user name). Settings and chat history live in `server/data/`.
+Settings and history live in `server/data/` (mounted at `/data`). Open
+`http://<host>:8686` on your home network to reach the admin page.
 
-### Deploying (Portainer, no registry)
+The first rider is created automatically. Copy its phone key into the app.
 
-`server/stack.yml` is the Portainer stack (fixed address on `lan-vlan1`, data
-in `/raid_storage/r6-ssd/Docker/volumes/pillion`). To update after a change:
+`server/stack.yml` is an example Portainer stack. `server/deploy_portainer.py`
+builds the image on a Portainer host and redeploys the stack, with no registry
+needed. Put your Portainer address and API key file in `server/.deploy.env`
+(see the script).
 
-```sh
-cd server && .venv/Scripts/python deploy_portainer.py
-```
+### Reaching it from the road
 
-The script builds the image on the Docker host from `server/` and redeploys
-the stack.
+The phone and the rider page need to reach the server from the internet. The
+setup below uses Cloudflare Tunnel and Access. Any HTTPS reverse proxy works, but
+keep the admin page off the internet.
 
-### Reaching it from the road: Cloudflare Tunnel + Access
+1. **Tunnel route:** add a public hostname, e.g. `pillion.example.com`, pointing
+   to `http://<server>:8686`, with path `^/(api|rider)(/|$)`. The admin page is
+   never routed. The server also refuses admin requests that arrive through
+   Cloudflare.
+2. **Service token for the phones:**
+   1. Zero Trust → Access → Service Auth: create a service token.
+   2. Zero Trust → Access → Applications: add a self-hosted app for
+      `pillion.example.com` with a **Service Auth** policy that includes that
+      token.
 
-1. In the existing tunnel, add a public hostname, e.g. `pillion.example.com`, with
-   service `http://192.168.129.63:8686` and **path `^/api/`**. Only the phone
-   API goes out; the settings page stays on the LAN. The server also refuses
-   any settings request that comes through Cloudflare.
-2. Zero Trust → Access → **Service Auth** → create a service token. Copy the
-   Client ID and Client Secret (the secret is shown only once).
-3. Zero Trust → Access → Applications → add a self-hosted app for that
-   hostname. Add a policy with action **Service Auth** that includes the token
-   from step 2. Requests without the token are stopped at Cloudflare.
-4. In the phone app, enter `https://pillion.example.com`, the rider's phone
-   key, and the Client ID and Secret.
+   Requests without the token are stopped at Cloudflare. Enter the Client ID
+   and Secret in the phone app.
+3. **The rider page:** add a second self-hosted app for
+   `pillion.example.com/rider` with a **Bypass** policy (Everyone), so browsers
+   can reach the rider page. The page has its own sign-in.
+4. **Public address:** on the admin page, set the public address to
+   `https://pillion.example.com` so sign-in links point there.
 
-The result is three layers: Cloudflare Access (service token), HTTPS end to end
-to Cloudflare, and the rider's phone key. Ten bad keys from one IP lock that
-IP out for 10 minutes. The app refuses plain `http://` for anything except LAN
-addresses, and its keys are excluded from Android backups.
+## Security
 
-Local development:
+- **Phones:**
+  - Each rider's phone sends its own key over HTTPS.
+  - Ten bad keys from one IP lock that IP out for 10 minutes.
+  - The app refuses plain `http://` for anything except home-network addresses.
+  - Its settings are excluded from Android backups.
+- **Rider page:**
+  - Sign-in uses a one-time link that lasts 10 minutes. The server stores only
+    hashes of links and sessions.
+  - The session cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, lasts 30
+    days, and the rider can sign out everywhere.
+  - Every change also needs a custom request header, which blocks cross-site
+    requests.
+  - Secrets (API keys, Home Assistant token, calendar links) are never sent back
+    to the browser.
+  - Riders can't change their own permissions or phone key.
+- **Riders' own addresses:** a public page could otherwise be used to make the
+  server probe its own network. So addresses a rider enters (Home Assistant,
+  their own AI, calendar links) must resolve to public internet addresses, and
+  redirects are checked too. The admin can let trusted riders use home-network
+  addresses; the first rider, normally the admin, can by default.
+- **Admin page:** home network only, with an optional password
+  (`PILLION_ADMIN_PASSWORD`).
 
-```sh
-cd server
-python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
-.venv/Scripts/python -m uvicorn pillion.main:app --port 8686
-```
+## Privacy
+
+- Message text goes to the AI you choose. To keep everything at home, use
+  Ollama.
+- Blocked people and switched-off apps are filtered on the phone, so their
+  messages are never sent anywhere.
+- Calendar events go to the server only with a message. Events marked private
+  reach the AI only as "Private appointment".
+- Event, home and contact addresses are turned into map points with
+  OpenStreetMap (the address is sent to openstreetmap.org) or Google, or this
+  can be switched off.
 
 ## Installing the app
 
-Pillion isn't on the Play Store, so it has to be sideloaded:
+Pillion isn't on the Play Store, so it has to be sideloaded. Signed APKs are
+attached to each [release](../../releases).
 
 1. Install the APK.
 2. In the Android Auto app settings, tap **Version** 10 times to unlock
-   developer settings. Then, in the ⋮ menu → Developer settings, turn on
-   **Unknown sources**.
-3. Open Pillion on the phone. Enter the server address and phone key, then
-   grant notification access, alerts and location ("Allow all the time").
-4. Optional: in Android Auto settings, turn off its own message notifications
+   developer settings. Then go to ⋮ → Developer settings and turn on **Unknown
+   sources**.
+3. Open Pillion and enter:
+   - the server address
+   - your phone key
+   - if you use Cloudflare Access, the service token's Client ID and Secret
+
+   Then grant notification access, alerts, calendars, and location ("Allow all
+   the time").
+4. Optional: in Android Auto's settings, turn off its own message notifications
    so you don't get two alerts for each message.
 
-"Work without Android Auto" plus "Try a pretend message" lets you test
-everything on the phone at home.
+To test at home, turn on "Work without Android Auto" and use "Try a pretend
+message".
+
+## Building
+
+- **App:** `./gradlew :app:assembleRelease`. Signing comes from
+  `key.properties`, which isn't in git. Pushing a `v*` tag builds a signed APK
+  on GitHub Actions; this needs the `ANDROID_KEYSTORE_BASE64` and related
+  secrets.
+- **Server:** `pip install -r server/requirements.txt`, then
+  `uvicorn pillion.main:app --port 8686` from `server/`.
 
 ## Roadmap
 
-- Contact profiles: the server already stores every thread. The plan is to
-  summarise each contact (relationship, tone, usual topics) and feed that to the AI.
-- Try Teams, Signal, Telegram, Messenger and Discord for real. Adding another app
-  is one line in `APP_CATALOG` in `server/pillion/config.py`, with no app update needed.
-- Calendar context ("in a meeting until 3").
+- Contact profiles learned from the chat history: relationship, tone and usual
+  topics, summarised per person.
+- Test Teams, Signal, Telegram, Messenger and Discord. Adding an app is one line
+  in `APP_CATALOG` in `server/pillion/config.py`, with no app update.
+- Per-rider usage limits for the system AI.

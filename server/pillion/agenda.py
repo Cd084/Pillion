@@ -1,10 +1,11 @@
 """Calendar context: what the rider has on around now, and whether they seem
-to be heading to it.
+to be heading to it. Also: where the people in this chat live, if the rider
+entered their address.
 
 Events come from two places and are merged:
   * the phone's own calendars (Google, Outlook, shared ... whatever syncs to
     the phone), sent with each message
-  * private calendar links (ICS) set up per rider on the web page
+  * private calendar links (ICS) the rider adds on their settings page
 
 For upcoming events with a place, we work out distance, whether the rider is
 riding towards it, and the time by road, so the AI can guess "on my way to the
@@ -15,40 +16,41 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import sqlite3
 import time
 from datetime import date, datetime, timedelta, timezone
 
-import httpx
 import icalendar
 import recurring_ical_events
 
-from . import config, ride
+from . import config, netguard, places
 
 log = logging.getLogger("pillion.agenda")
 
 FEED_TTL = 600  # seconds a downloaded calendar is reused
-_feeds: dict[str, tuple[float, icalendar.Calendar | None]] = {}
+# Keyed by (link, may-use-LAN) so a copy fetched for a trusted rider is never
+# handed to one who isn't.
+_feeds: dict[tuple[str, bool], tuple[float, icalendar.Calendar | None]] = {}
 
 ONLINE = re.compile(r"https?://|teams|zoom|meet\.google|webex|skype|online|virtual|phone call|\bcall\b", re.I)
 
 
 # ---------------------------------------------------------------- ICS feeds
 
-async def _feed(url: str) -> icalendar.Calendar | None:
+async def _feed(url: str, allow_lan: bool) -> icalendar.Calendar | None:
     url = re.sub(r"^webcals?://", "https://", url.strip())
-    at, cal = _feeds.get(url, (0.0, None))
+    at, cal = _feeds.get((url, allow_lan), (0.0, None))
     if time.time() - at < FEED_TTL:
         return cal
     try:
-        async with httpx.AsyncClient(timeout=6, follow_redirects=True) as c:
+        async with netguard.client(allow_lan, timeout=6, follow_redirects=True) as c:
             r = await c.get(url)
             r.raise_for_status()
+        if len(r.content) > 5_000_000:
+            raise ValueError("calendar too big")
         cal = icalendar.Calendar.from_ical(r.content)
     except Exception as e:
-        log.warning("calendar feed failed (%s…): %r", url[:40], e)
-        cal = cal  # keep the last good copy if there is one
-    _feeds[url] = (time.time(), cal)
+        log.warning("calendar feed failed (%s…): %r", url[:40], e)  # keep the last good copy, if any
+    _feeds[(url, allow_lan)] = (time.time(), cal)
     return cal
 
 
@@ -61,8 +63,8 @@ def _as_dt(v, tz) -> tuple[datetime, bool]:
     raise ValueError(v)
 
 
-async def _feed_events(feed: dict, start: datetime, end: datetime, tz) -> list[dict]:
-    cal = await _feed(feed.get("ics_url") or "")
+async def _feed_events(feed: dict, allow_lan: bool, start: datetime, end: datetime, tz) -> list[dict]:
+    cal = await _feed(feed.get("ics_url") or "", allow_lan)
     if cal is None:
         return []
     out = []
@@ -79,51 +81,6 @@ async def _feed_events(feed: dict, start: datetime, end: datetime, tz) -> list[d
     except Exception as e:
         log.warning("could not read calendar %s: %r", feed.get("name"), e)
     return out
-
-
-# ---------------------------------------------------------------- places
-
-def _geo_db() -> sqlite3.Connection:
-    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(config.DATA_DIR / "history.db")
-    c.execute("CREATE TABLE IF NOT EXISTS geocode (q TEXT PRIMARY KEY, lat REAL, lon REAL, ts INTEGER)")
-    return c
-
-
-async def _geocode(cfg: dict, q: str) -> tuple[float, float] | None:
-    """Event location text -> coordinates. Cached for good (misses for a day)."""
-    q = " ".join(q.split())[:200]
-    with _geo_db() as c:
-        row = c.execute("SELECT lat, lon, ts FROM geocode WHERE q=?", (q,)).fetchone()
-    if row and (row[0] is not None or time.time() - row[2] < 86400):
-        return (row[0], row[1]) if row[0] is not None else None
-    how = cfg["calendar"].get("geocoder", "osm")
-    found = None
-    try:
-        async with httpx.AsyncClient(timeout=5) as c:
-            if how == "google" and cfg["eta"].get("google_key"):
-                r = await c.get("https://maps.googleapis.com/maps/api/geocode/json",
-                                params={"address": q, "key": cfg["eta"]["google_key"]})
-                res = r.json().get("results") or []
-                if res:
-                    g = res[0]["geometry"]["location"]
-                    found = (g["lat"], g["lng"])
-            elif how == "osm":
-                # Nominatim's rules: identify the client, at most one request a second.
-                r = await c.get("https://nominatim.openstreetmap.org/search", params={"q": q, "format": "json", "limit": 1},
-                                headers={"User-Agent": "Pillion/0.4 (self-hosted rider assistant)"})
-                res = r.json()
-                if res:
-                    found = (float(res[0]["lat"]), float(res[0]["lon"]))
-            else:
-                return None
-    except Exception as e:
-        log.warning("geocode failed for %r: %r", q[:40], e)
-        return None  # don't cache network trouble
-    with _geo_db() as c:
-        c.execute("INSERT OR REPLACE INTO geocode VALUES (?,?,?,?)",
-                  (q, found[0] if found else None, found[1] if found else None, int(time.time())))
-    return found
 
 
 # ---------------------------------------------------------------- the summary for the AI
@@ -147,7 +104,7 @@ def _mins(d: timedelta) -> str:
 
 
 async def context(cfg: dict, prof: dict, phone_events: list[dict] | None, loc: dict | None, tz) -> list[dict]:
-    """Events around now, as the AI should see them (best first)."""
+    """Events around now, as the AI should see them (soonest first)."""
     cal = prof.get("calendar") or {}
     if not cal.get("on", True):
         return []
@@ -171,7 +128,8 @@ async def context(cfg: dict, prof: dict, phone_events: list[dict] | None, loc: d
             except Exception:
                 continue
     feeds = [f for f in cal.get("feeds", []) if f.get("on", True) and f.get("ics_url")]
-    for got in await asyncio.gather(*(_feed_events(f, start, end, tz) for f in feeds)):
+    allow_lan = prof["admin"]["allow_lan"]
+    for got in await asyncio.gather(*(_feed_events(f, allow_lan, start, end, tz) for f in feeds)):
         events.extend(got)
 
     # In the window, no duplicates (the same meeting is often in two calendars).
@@ -184,51 +142,18 @@ async def context(cfg: dict, prof: dict, phone_events: list[dict] | None, loc: d
         keep.append(e)
     keep = keep[:12]
 
-    # Where are the next few in-person events, and is the rider heading there?
-    lat = lon = None
-    if loc and loc.get("lat") is not None:
-        lat, lon = float(loc["lat"]), float(loc["lon"])
-    moving = bool(loc and (loc.get("speed_mps") or 0) * 3.6 > 8)
     routed = 0
-
-    async def where(e: dict) -> dict:
-        nonlocal routed
-        info: dict = {}
-        if not e["location"]:
-            return info
-        if ONLINE.search(e["location"]):
-            info["online_meeting"] = True
-            return info
-        if lat is None or e["all_day"] or e["end"] <= now:
-            return info
-        spot = await _geocode(cfg, e["location"])
-        if not spot:
-            return info
-        dist = ride._haversine_km(lat, lon, *spot)
-        info["km_away"] = round(dist, 1)
-        if dist < 0.3:
-            info["rider_is_there"] = True
-            return info
-        if moving and loc.get("bearing") is not None:
-            diff = abs((ride._bearing(lat, lon, *spot) - float(loc["bearing"]) + 180) % 360 - 180)
-            info["rider_heading_that_way"] = diff < 45
-        if now < e["start"] < now + timedelta(hours=4) and routed < 2 and dist < 400:
-            routed += 1
-            mins = await ride._route_minutes(cfg, lat, lon, *spot)
-            if mins is not None:
-                arrive = now + timedelta(minutes=mins)
-                info["minutes_by_road"] = round(mins)
-                info["would_arrive"] = arrive.strftime("%H:%M")
-                late = (arrive - e["start"]).total_seconds() / 60
-                info["would_be_late_by_min" if late > 2 else "would_be_early_by_min"] = abs(round(late))
-        return info
-
-    places = []
-    for e in keep:  # in order, so the route lookups go to the soonest events
-        places.append(await where(e))
-
     out = []
-    for e, p in zip(keep, places):
+    for e in keep:  # in order, so the road-time lookups go to the soonest events
+        place: dict = {}
+        if e["location"] and ONLINE.search(e["location"]):
+            place["online_meeting"] = True
+        elif e["location"] and loc and not e["all_day"] and e["end"] > now:
+            spot = await places.geocode(cfg, e["location"])
+            if spot:
+                soon = now < e["start"] < now + timedelta(hours=4) and routed < 2
+                place = await places.info(cfg, spot, loc, now, starts=e["start"], route=soon)
+                routed += "minutes_by_road" in place
         item = {"when": _when(e, now), "calendar": e["calendar"]}
         if e["private"]:
             item["title"] = "Private appointment (don't share details)"
@@ -236,19 +161,35 @@ async def context(cfg: dict, prof: dict, phone_events: list[dict] | None, loc: d
             item["title"] = e["title"][:120]
             if e["location"]:
                 item["location"] = e["location"][:120]
-        item.update(p)
+        item.update(place)
         out.append(item)
     return out
 
 
-async def preview(cfg: dict, prof: dict) -> list[dict]:
-    """For the web page: what the linked calendars show right now (no GPS)."""
-    tz = ride.zone(cfg)
+async def people(cfg: dict, prof: dict, sender: str, conversation: str, loc: dict | None, tz) -> list[dict]:
+    """The rider's notes on the people in this chat, with where they live
+    relative to the rider ("on my way to you")."""
+    hay = f"{sender} {conversation}".lower()
+    now = datetime.now(tz)
+    out = []
+    for c in prof["persona"].get("contacts", []):
+        if c.get("blocked") or not c.get("match") or c["match"].lower() not in hay:
+            continue
+        item = {"name": c["match"], "notes": c.get("notes", "")}
+        if c.get("address"):
+            spot = await places.geocode(cfg, c["address"])
+            if spot:
+                item["their_place"] = await places.info(cfg, spot, loc, now) or {"known": True}
+        out.append(item)
+    return out
+
+
+async def preview(cfg: dict, prof: dict, tz) -> list[dict]:
+    """For the settings page: what the calendar links show right now (no GPS)."""
     return await context(cfg, prof, None, None, tz)
 
 
-async def prefetch(cfg: dict) -> None:
-    """Download every rider's calendar links ahead of the first message."""
-    urls = {f["ics_url"] for p in cfg["profiles"] for f in (p.get("calendar") or {}).get("feeds", [])
-            if f.get("on", True) and f.get("ics_url")}
-    await asyncio.gather(*(_feed(u) for u in urls))
+async def prefetch(cfg: dict, prof: dict) -> None:
+    """Download the rider's calendar links ahead of the first message."""
+    feeds = [f for f in (prof.get("calendar") or {}).get("feeds", []) if f.get("on", True) and f.get("ics_url")]
+    await asyncio.gather(*(_feed(f["ics_url"], prof["admin"]["allow_lan"]) for f in feeds))

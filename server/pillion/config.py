@@ -29,19 +29,27 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
 }
 
 # Settings shared by everyone on this server.
+SCHEMA = 2  # bump with a migration in load()
+
 DEFAULTS: dict[str, Any] = {
+    "schema": SCHEMA,
+    # The address riders reach this server at from the internet, used in
+    # sign-in links, e.g. https://pillion.example.com. Blank: the address the
+    # request came in on.
+    "public_url": "",
+    # The system's own AI connections. Riders use these unless they set up
+    # their own (and the admin allows them to use the system's).
     "ai": {
         "providers": [],  # [{id, name, preset, type, base_url, model, api_key, effort}]
         "primary": "",
         "fallback": "",
         "timeout_s": 15,
     },
-    "ha": {"url": "", "token": ""},
     "eta": {"provider": "osrm", "osrm_url": "https://router.project-osrm.org", "google_key": ""},
     # How event places become map points: "osm" (OpenStreetMap Nominatim, free),
     # "google" (uses the Google key above) or "off".
     "calendar": {"geocoder": "osm"},
-    "timezone": "America/Toronto",
+    "timezone": "UTC",  # default for riders whose phone hasn't said yet
     "profiles": [],  # one per rider; each phone key belongs to one profile
 }
 
@@ -69,13 +77,24 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     "id": "",
     "name": "",
     "api_token": "",
+    # Set by the admin only; riders see these but can't change them.
+    "admin": {
+        "allow_system_ai": True,  # may use the system's AI connections
+        "allow_lan": False,       # may point HA / AI / calendars at the server's home network
+    },
+    "timezone": "",  # blank: the phone's own time zone
     "persona": {
         "about": "I'm riding my motorcycle and can't type. Keep replies short and natural.",
         "style": "Casual, friendly, short. No emojis unless the other person uses them.",
-        "contacts": [],  # [{match, notes}]
+        # [{id, match, notes, address, blocked}]; "blocked": never read or answer them
+        "contacts": [],
     },
     "replies": {"count": 4, "language": "English"},
-    "home": {"source": "ha", "lat": None, "lon": None},
+    # source: "ha" (Home Assistant home zone), "address", or "manual" (lat/lon)
+    "home": {"source": "ha", "lat": None, "lon": None, "address": ""},
+    "ha": {"url": "", "token": ""},  # the rider's own Home Assistant
+    # "system": the server's AI connections; "own": the rider's below.
+    "ai": {"mode": "system", "providers": [], "primary": "", "fallback": "", "timeout_s": 20},
     "buttons": [],  # [{id, label, entity_id, confirm}]
     "apps": {k: {**APP_RULE_DEFAULTS, "on": v["tested"]} for k, v in APP_CATALOG.items()},
     # Calendar context: the phone's own calendars plus private ICS links.
@@ -94,6 +113,44 @@ def app_rules(prof: dict) -> list[dict]:
     return out
 
 LEGACY_PROFILE_KEYS = ("api_token", "persona", "replies", "home", "buttons")
+
+# What a rider may change on their own settings page. Everything else (id,
+# phone key, admin permissions) is the admin's.
+RIDER_KEYS = ("name", "timezone", "persona", "replies", "home", "ha", "ai", "buttons", "apps", "calendar")
+
+
+def blocked(prof: dict, sender: str, conversation: str = "") -> bool:
+    hay = f"{sender} {conversation}".lower()
+    return any(c.get("blocked") and c.get("match") and c["match"].lower() in hay
+               for c in prof["persona"].get("contacts", []))
+
+
+def blocked_list(prof: dict) -> list[str]:
+    return [c["match"] for c in prof["persona"].get("contacts", []) if c.get("blocked") and c.get("match")]
+
+
+def rider_view(prof: dict) -> dict:
+    """A rider's own settings, safe to send to their browser."""
+    v = {k: prof[k] for k in RIDER_KEYS}
+    v = masked(v)
+    v["id"] = prof["id"]
+    v["admin"] = dict(prof["admin"])
+    return v
+
+
+def apply_rider_update(prof: dict, body: dict) -> dict:
+    """The rider's edits on top of their profile: only rider keys, secrets the
+    browser sent back masked keep their stored value."""
+    # Only known keys, each the same kind of value as the default (a dict
+    # stays a dict ...), so a hand-made request can't break the profile.
+    ok = {k: body[k] for k in RIDER_KEYS
+          if k in body and isinstance(body[k], type(PROFILE_DEFAULTS[k]) if k != "timezone" else str)}
+    new = unmask(ok, {k: prof[k] for k in RIDER_KEYS})
+    merged = _merge(prof, new)
+    merged["name"] = str(merged.get("name") or "Rider")[:60]
+    for c in merged["persona"].get("contacts", []):
+        c.setdefault("id", secrets.token_hex(4))
+    return merged
 
 
 def new_profile(name: str = "Rider") -> dict:
@@ -136,6 +193,14 @@ def load() -> dict:
             if k in saved:
                 saved.pop(k)
                 changed = True
+        if saved.get("schema", 1) < 2:
+            old_ha = saved.pop("ha", None) or {}
+            for p in saved["profiles"]:
+                if old_ha.get("url") and not (p.get("ha") or {}).get("url"):
+                    p["ha"] = {"url": old_ha["url"], "token": old_ha.get("token", "")}
+                p.setdefault("admin", {})["allow_lan"] = True
+            saved["schema"] = 2
+            changed = True
         cfg = _merge(DEFAULTS, saved)
         cfg["profiles"] = [_merge(PROFILE_DEFAULTS, p) for p in cfg["profiles"]]
         for p in cfg["profiles"]:

@@ -1,19 +1,18 @@
-# Portainer stack on stardestroyer. The image is built on the host from
-# ./server (see README, "Deploying"), so no registry login is needed.
+# Example Portainer / docker compose stack. Copy it, then fill in your own
+# values (or keep your real one as stack.local.yml, which git ignores).
+#
+# The Cloudflare tunnel (or any reverse proxy) needs a fixed address for the
+# container: either publish the port as below, or give the container a fixed
+# IP on a macvlan/ipvlan network.
 services:
   pillion:
-    image: pillion:latest
+    image: pillion:latest          # built on the host by deploy_portainer.py
     container_name: pillion
     restart: unless-stopped
     environment:
-      - PILLION_ADMIN_PASSWORD=${PILLION_ADMIN_PASSWORD}
-      - TZ=America/Toronto
+      - PILLION_ADMIN_PASSWORD=${PILLION_ADMIN_PASSWORD}   # admin page password
+      - TZ=${TZ:-UTC}
     volumes:
-      - /raid_storage/r6-ssd/Docker/volumes/pillion/data:/data
-    networks:
-      lan-vlan1:
-        ipv4_address: 192.168.129.63  # fixed: the Cloudflare tunnel points here
-
-networks:
-  lan-vlan1:
-    external: true
+      - ${PILLION_DATA_DIR:-./data}:/data                 # settings + history
+    ports:
+      - "8686:8686"

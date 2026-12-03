@@ -61,7 +61,7 @@ data class AppRule(
 }
 
 @Serializable
-data class AppsReply(val apps: List<AppRule>? = null)
+data class AppsReply(val apps: List<AppRule>? = null, val blocked: List<String>? = null)
 
 /**
  * Which apps to read and when. Comes from the server (refreshed with every
@@ -77,10 +77,23 @@ class AppRules(context: Context) {
     )
     val rules: StateFlow<List<AppRule>> = _rules
 
-    fun update(list: List<AppRule>) {
+    /** People the rider blocked ("name contains"): never read, never sent anywhere. */
+    @Volatile private var blocked: Set<String> = prefs.getStringSet("blocked", emptySet())!!.toSet()
+
+    fun update(reply: AppsReply) {
+        reply.blocked?.let { b ->
+            blocked = b.map { it.lowercase() }.filter { it.isNotBlank() }.toSet()
+            prefs.edit().putStringSet("blocked", blocked).apply()
+        }
+        val list = reply.apps ?: return
         if (list.isEmpty() || list == _rules.value) return
         _rules.value = list
         prefs.edit().putString("rules", json.encodeToString(serializer, list)).apply()
+    }
+
+    fun isBlocked(vararg names: String): Boolean {
+        val hay = names.joinToString(" ").lowercase()
+        return blocked.any { it in hay }
     }
 
     fun ruleFor(pkg: String): AppRule? = _rules.value.firstOrNull { pkg in it.packages }

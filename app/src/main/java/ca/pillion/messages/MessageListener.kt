@@ -23,6 +23,10 @@ class MessageListener : NotificationListenerService() {
         if (!app.active) return
         // Only apps this rider has switched on, and only inside their hours.
         val appName = app.rules.readNow(sbn.packageName) ?: return
+        val n0 = sbn.notification.extras
+        // Blocked people: drop before anything is read, announced or sent.
+        if (app.rules.isBlocked(n0.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "",
+                n0.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() ?: "")) return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         try {
@@ -32,6 +36,7 @@ class MessageListener : NotificationListenerService() {
             if (lastSeen[conv.id] == sig) return // same notification re-posted
             lastSeen[conv.id] = sig
             if (newest.me) return // our own reply echoed back
+            if (app.rules.isBlocked(conv.sender, conv.title)) return
             Log.i(TAG, "message in ${conv.id}")
             app.inbox.incoming(conv)
         } catch (e: Exception) {

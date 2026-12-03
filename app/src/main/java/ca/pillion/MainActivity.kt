@@ -134,6 +134,22 @@ class MainActivity : ComponentActivity() {
             } }
 
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("My settings", style = MaterialTheme.typography.titleMedium)
+                Text("People, apps, calendars, Home Assistant and AI are set up on your settings page.",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                var linkMsg by remember { mutableStateOf("") }
+                Button({
+                    linkMsg = "Opening…"
+                    scope.launch {
+                        linkMsg = try {
+                            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(app.server.loginLink()))); ""
+                        } catch (e: Exception) { "Couldn't open: ${e.message}" }
+                    }
+                }) { Text("Open my settings") }
+                if (linkMsg.isNotEmpty()) Text(linkMsg, color = Color.Gray)
+            } }
+
+            Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Permissions", style = MaterialTheme.typography.titleMedium)
                 Need("Read message notifications", listenerOn()) {
                     startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
@@ -175,7 +191,7 @@ class MainActivity : ComponentActivity() {
 
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Apps", style = MaterialTheme.typography.titleMedium)
-                Text("Which apps are read on the road. Hours are set on the server's web page.", color = Color.Gray)
+                Text("Which apps are read on the road. Hours are set on your settings page.", color = Color.Gray)
                 rules.forEach { r ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -224,7 +240,7 @@ class MainActivity : ComponentActivity() {
                 val cals = remember(refresh) { app.calendar.calendars() }
                 if (cals.isNotEmpty()) Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Calendars", style = MaterialTheme.typography.titleMedium)
-                    Text("Events from ticked calendars go with each message, so replies can fit what you have on. More calendars (e.g. work Outlook) can be linked on the server's web page.",
+                    Text("Events from ticked calendars go with each message, so replies can fit what you have on. More calendars (e.g. work Outlook) can be linked on your settings page.",
                         color = Color.Gray, style = MaterialTheme.typography.bodySmall)
                     cals.forEach { c ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
