@@ -43,6 +43,25 @@ DEFAULTS: dict[str, Any] = {
 }
 
 # Settings that belong to one rider.
+# Messaging apps the phone can read. Packages live here, not in the app, so a
+# new one only needs a server update. Apps marked "tested": False haven't been
+# tried yet and start switched off.
+APP_CATALOG: dict[str, dict[str, Any]] = {
+    "whatsapp": {"name": "WhatsApp", "packages": ["com.whatsapp", "com.whatsapp.w4b"], "tested": True},
+    "messages": {"name": "Messages", "packages": ["com.google.android.apps.messaging",
+                                                  "com.samsung.android.messaging"], "tested": True},
+    "slack": {"name": "Slack", "packages": ["com.Slack"], "tested": True},
+    "teams": {"name": "Microsoft Teams", "packages": ["com.microsoft.teams"], "tested": False},
+    "signal": {"name": "Signal", "packages": ["org.thoughtcrime.securesms"], "tested": False},
+    "telegram": {"name": "Telegram", "packages": ["org.telegram.messenger"], "tested": False},
+    "messenger": {"name": "Facebook Messenger", "packages": ["com.facebook.orca"], "tested": False},
+    "discord": {"name": "Discord", "packages": ["com.discord"], "tested": False},
+}
+
+# Per rider and app: on/off, and optionally "only during these hours".
+# days: 0 = Monday ... 6 = Sunday. start > end means overnight (22:00-06:00).
+APP_RULE_DEFAULTS = {"on": True, "hours_only": False, "days": [0, 1, 2, 3, 4], "start": "08:00", "end": "17:00"}
+
 PROFILE_DEFAULTS: dict[str, Any] = {
     "id": "",
     "name": "",
@@ -55,7 +74,18 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     "replies": {"count": 4, "language": "English"},
     "home": {"source": "ha", "lat": None, "lon": None},
     "buttons": [],  # [{id, label, entity_id, confirm}]
+    "apps": {k: {**APP_RULE_DEFAULTS, "on": v["tested"]} for k, v in APP_CATALOG.items()},
 }
+
+
+def app_rules(prof: dict) -> list[dict]:
+    """What the phone needs: which packages to read and when."""
+    out = []
+    for key, meta in APP_CATALOG.items():
+        r = {**APP_RULE_DEFAULTS, **(prof.get("apps") or {}).get(key, {})}
+        out.append({"key": key, "name": meta["name"], "packages": meta["packages"], "on": bool(r["on"]),
+                    "hours": {"days": r["days"], "start": r["start"], "end": r["end"]} if r["hours_only"] else None})
+    return out
 
 LEGACY_PROFILE_KEYS = ("api_token", "persona", "replies", "home", "buttons")
 
@@ -116,6 +146,14 @@ def profile_for_token(cfg: dict, token: str) -> dict | None:
         if token and secrets.compare_digest(token, p["api_token"]):
             return p
     return None
+
+
+def revision() -> str:
+    """Changes whenever the settings file is written (web page, car or phone)."""
+    try:
+        return str(CONFIG_FILE.stat().st_mtime_ns)  # text: too big for a JS number
+    except OSError:
+        return "0"
 
 
 def save(cfg: dict) -> None:

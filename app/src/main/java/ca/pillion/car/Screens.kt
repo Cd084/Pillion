@@ -12,6 +12,7 @@ import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
+import androidx.car.app.model.Toggle
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -46,6 +47,9 @@ class HomeScreen(ctx: CarContext) : Screen(ctx) {
 
     init {
         redrawWhenInboxChanges()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { app.rules.rules.collect { invalidate() } }
+        }
         // Refresh button states while this screen is showing.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -77,6 +81,15 @@ class HomeScreen(ctx: CarContext) : Screen(ctx) {
                     if (list.size == 1) screenManager.push(OptionsScreen(carContext, list[0].id))
                     else screenManager.push(MessagesScreen(carContext))
                 }
+                .build()
+        )
+        val quiet = app.rules.rules.value.count { !it.readNow() }
+        items.addItem(
+            GridItem.Builder()
+                .setTitle("Apps")
+                .setText(if (quiet == 0) "All reading" else "$quiet quiet")
+                .setImage(carContext.icon(R.drawable.ic_apps))
+                .setOnClickListener { screenManager.push(AppsScreen(carContext)) }
                 .build()
         )
         val bs = buttons
@@ -134,6 +147,47 @@ class HomeScreen(ctx: CarContext) : Screen(ctx) {
                 carContext.toast("${b.label}: ${e.message}")
             }
             load()
+        }
+    }
+}
+
+/** Switch messaging apps on and off for this rider. Saved on the server. */
+class AppsScreen(ctx: CarContext) : Screen(ctx) {
+    init {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { app.rules.rules.collect { invalidate() } }
+        }
+        lifecycleScope.launch { runCatching { app.server.apps() } }
+    }
+
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder()
+        // Apps that are on first; the car limits how many rows fit.
+        app.rules.rules.value.sortedByDescending { it.on }.take(listLimit()).forEach { r ->
+            list.addItem(
+                Row.Builder()
+                    .setTitle(r.name)
+                    .addText(r.describe())
+                    .setToggle(Toggle.Builder { on -> set(r.key, r.name, on) }.setChecked(r.on).build())
+                    .build()
+            )
+        }
+        return ListTemplate.Builder()
+            .setTitle("Apps")
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
+            .build()
+    }
+
+    private fun set(key: String, name: String, on: Boolean) {
+        lifecycleScope.launch {
+            try {
+                app.server.setApp(key, on)
+                carContext.toast("$name ${if (on) "on" else "off"}")
+            } catch (e: Exception) {
+                carContext.toast("$name: ${e.message}")
+                invalidate() // put the switch back
+            }
         }
     }
 }

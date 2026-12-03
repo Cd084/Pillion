@@ -62,6 +62,9 @@ private data class Sent(val app: String, val conversation: String, val text: Str
 @Serializable
 private data class Press(val service: String?)
 
+@Serializable
+private data class SetApp(val on: Boolean)
+
 class ServerError(msg: String) : Exception(msg)
 
 /** LAN addresses where plain http is acceptable. */
@@ -76,6 +79,12 @@ fun isLocal(host: String): Boolean {
 class Server(private val settings: Settings) {
     /** What the phone is doing, reported to the server: car, testing or idle. */
     @Volatile var mode: String = "idle"
+    /** Called whenever the server sends the rider's app rules. */
+    var onRules: ((List<AppRule>) -> Unit)? = null
+
+    private fun takeRules(text: String) = runCatching {
+        json.decodeFromString(AppsReply.serializer(), text).apps?.let { onRules?.invoke(it) }
+    }
     // "Google Pixel 9", "Samsung SM-S928W" (skip the maker if the model already starts with it)
     private val deviceName = ascii(
         if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
@@ -129,12 +138,19 @@ class Server(private val settings: Settings) {
             }
         }
 
-    suspend fun hello(): String = call("GET", "/api/hello")
+    suspend fun hello(): String = call("GET", "/api/hello").also(::takeRules)
 
     suspend fun warm() { runCatching { call("POST", "/api/warm") } }
 
     /** Heartbeat: "I'm still here" (or, with mode idle, "I've stopped"). */
-    suspend fun ping() { runCatching { call("POST", "/api/ping") } }
+    suspend fun ping() { runCatching { takeRules(call("POST", "/api/ping")) } }
+
+    suspend fun apps() { takeRules(call("GET", "/api/apps")) }
+
+    /** Turn one app on or off for this rider (saved on the server). */
+    suspend fun setApp(key: String, on: Boolean) {
+        takeRules(call("POST", "/api/apps/$key", json.encodeToString(SetApp.serializer(), SetApp(on))))
+    }
 
     suspend fun suggest(req: SuggestRequest): Suggestions =
         json.decodeFromString(call("POST", "/api/suggest", json.encodeToString(SuggestRequest.serializer(), req)))

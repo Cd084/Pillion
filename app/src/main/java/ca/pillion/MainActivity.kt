@@ -83,6 +83,8 @@ class MainActivity : ComponentActivity() {
         var speak by remember { mutableStateOf(s.speak) }
         val car by app.carConnected.collectAsState()
         val inbox by app.inbox.items.collectAsState()
+        val rules by app.rules.rules.collectAsState()
+        var appsMsg by remember { mutableStateOf("") }
         @Suppress("UNUSED_EXPRESSION") refresh
 
         Column(
@@ -143,6 +145,25 @@ class MainActivity : ComponentActivity() {
                 Toggle("Read messages and replies aloud", speak) { speak = it; s.speak = it }
                 Toggle("Work without Android Auto (for testing)", alwaysOn) { alwaysOn = it; s.alwaysOn = it; app.updateRiding() }
                 OutlinedButton({ app.simulate() }) { Text("Try a pretend message") }
+            } }
+
+            Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Apps", style = MaterialTheme.typography.titleMedium)
+                Text("Which apps are read on the road. Hours are set on the server's web page.", color = Color.Gray)
+                rules.forEach { r ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(r.name)
+                            Text(r.describe(), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(r.on, { on ->
+                            scope.launch {
+                                appsMsg = try { app.server.setApp(r.key, on); "" } catch (e: Exception) { "Not changed: ${e.message}" }
+                            }
+                        })
+                    }
+                }
+                if (appsMsg.isNotEmpty()) Text(appsMsg, color = Color(0xFFFF6B6B))
             } }
 
             if (inbox.isNotEmpty()) Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

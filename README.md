@@ -3,8 +3,8 @@
 Answer messages and control your home from an Android Auto screen without a
 microphone. Built for motorcycles, and works in a car too.
 
-When a WhatsApp, Google Messages or Slack message arrives while Android Auto is
-connected:
+When a message arrives in one of the rider's switched-on apps while Android Auto
+is connected:
 
 1. The phone sends the chat thread and your GPS fix to your **Pillion server** at home.
 2. The server adds ride context (moving? heading home? ETA by road? at a Home
@@ -14,6 +14,16 @@ connected:
    and puts an alert on the Android Auto screen.
 4. You tap an option, then **YES** or **NO**. The reply is sent through the
    messaging app's own notification reply, the same way a smartwatch replies.
+
+### Which apps, and when
+
+Each rider chooses on the server's web page which apps are read: WhatsApp,
+Messages (Google or Samsung), Slack, and, not yet tried, Teams, Signal, Telegram,
+Facebook Messenger and Discord. Each app can be limited to certain days and hours,
+e.g. Teams only Mon-Fri 08:00-17:00 (overnight ranges like 22:00-06:00 work too).
+Messages outside those hours stay on the phone as normal and are never sent to the
+AI. The **Apps** tile in the car, and the phone app, have a quick on/off switch
+for each app.
 
 The home screen in Android Auto also has **Home Assistant buttons** (garage
 door, lights, ...). Each tap does the sensible thing, for example opening the
@@ -110,5 +120,6 @@ everything on the phone at home.
 
 - Contact profiles: the server already stores every thread. The plan is to
   summarise each contact (relationship, tone, usual topics) and feed that to the AI.
-- Teams, Signal, Telegram (adding them is mostly a package name in `MessageListener.APPS`).
+- Try Teams, Signal, Telegram, Messenger and Discord for real. Adding another app
+  is one line in `APP_CATALOG` in `server/pillion/config.py`, with no app update needed.
 - Calendar context ("in a meeting until 3").

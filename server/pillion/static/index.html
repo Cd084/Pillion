@@ -33,6 +33,13 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 .out { margin-top:10px; } .opt { padding:8px 10px; border-left:3px solid var(--accent); background:#0d1014; border-radius:6px; margin:6px 0; }
 .opt.q { border-color:#6aa9ff; } .opt b { color:var(--dim); font-weight:500; font-size:12px; text-transform:uppercase; margin-right:6px; }
 .ok { color:var(--ok); } .bad { color:var(--bad); } .dim { color:var(--dim); }
+.app { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; margin:6px 0; }
+.app.off { opacity:.55; } .app .name { min-width:150px; font-weight:600; }
+.app input[type=time] { width:auto; padding:4px 6px; } .days { display:flex; gap:3px; }
+.days label { margin:0; } .days input { display:none; }
+.days span { display:inline-block; padding:3px 7px; border-radius:6px; border:1px solid var(--line); font-size:12px; color:var(--dim); cursor:pointer; }
+.days input:checked + span { background:#2f4a6b; color:var(--text); border-color:#4c74a5; }
+.tag { font-size:11px; color:var(--dim); font-weight:400; border:1px solid var(--line); border-radius:99px; padding:1px 6px; margin-left:4px; }
 .check { display:flex; gap:8px; align-items:center; margin-top:10px; color:var(--text); font-size:14px; } .check input { width:auto; }
 </style>
 </head>
@@ -90,6 +97,12 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 </section>
 
 <section>
+  <h2>Apps</h2>
+  <p class="hint">Which apps this rider hears on the road, and when. Messages outside the hours are left alone on the phone, never sent to the AI. Apps can also be switched on and off from the car screen. "Not tried yet" apps should work but haven't been tested.</p>
+  <div id="apps"></div>
+</section>
+
+<section>
   <h2>About this rider</h2>
   <p class="hint">Helps the AI sound like them. Contact notes are matched against the sender's name.</p>
   <div class="row">
@@ -139,7 +152,7 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:13px; wo
 <div class="savebar hidden" id="savebar"><span id="status" class="dim"></span><button class="primary" id="save-btn" onclick="save()">Save</button></div>
 
 <script>
-let cfg = null, presets = {}, entities = [], sel = 0, devs = {}, clean = "", toastTimer = null;
+let cfg = null, rev = null, presets = {}, appCatalog = {}, entities = [], sel = 0, devs = {}, clean = "", toastTimer = null;
 const prof = () => cfg.profiles[sel];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -173,7 +186,7 @@ async function api(path, opts={}) {
 
 async function load() {
   const j = await api("/admin/config");
-  cfg = j.config; presets = j.presets; if (sel >= cfg.profiles.length) sel = 0;
+  cfg = j.config; rev = j.rev; presets = j.presets; appCatalog = j.apps || {}; if (sel >= cfg.profiles.length) sel = 0;
   $("preset").innerHTML = Object.keys(presets).map(k => `<option value="${k}">${presetName(k)}</option>`).join("");
   render(); collect(); clean = stable(cfg); updateBar();
 }
@@ -192,6 +205,7 @@ function render() {
   $("p-name").value = P.name; $("p-about").value = p.about; $("p-style").value = p.style;
   $("r-language").value = P.replies.language; $("r-count").value = P.replies.count;
   renderContacts();
+  renderApps();
   $("ha-url").value = cfg.ha.url; $("ha-token").value = cfg.ha.token;
   renderButtons();
   $("home-source").value = P.home.source; $("home-lat").value = P.home.lat ?? ""; $("home-lon").value = P.home.lon ?? "";
@@ -269,6 +283,30 @@ function removeProvider(i) {
   renderProviders();
 }
 
+const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+function renderApps() {
+  const P = prof(); P.apps = P.apps || {};
+  $("apps").innerHTML = Object.entries(appCatalog).map(([k, meta]) => {
+    const r = P.apps[k] = Object.assign({on: meta.tested, hours_only: false, days: [0,1,2,3,4], start: "08:00", end: "17:00"}, P.apps[k]);
+    const set = (f) => `prof().apps['${k}'].${f}`;
+    return `<div class="app ${r.on ? "" : "off"}">
+      <label class="check" style="margin:0"><input type="checkbox" ${r.on ? "checked" : ""} onchange="${set("on")}=this.checked;renderApps()"> On</label>
+      <span class="name">${esc(meta.name)}${meta.tested ? "" : '<span class="tag">not tried yet</span>'}</span>
+      <label class="check" style="margin:0"><input type="checkbox" ${r.hours_only ? "checked" : ""} ${r.on ? "" : "disabled"} onchange="${set("hours_only")}=this.checked;renderApps()"> Only during</label>
+      ${r.hours_only && r.on ? `
+        <span class="days">${DAYS.map((d, i) => `<label><input type="checkbox" ${r.days.includes(i) ? "checked" : ""}
+          onchange="toggleDay('${k}',${i},this.checked)"><span>${d}</span></label>`).join("")}</span>
+        <span style="white-space:nowrap"><input type="time" value="${esc(r.start)}" onchange="${set("start")}=this.value;renderApps()"> to
+        <input type="time" value="${esc(r.end)}" onchange="${set("end")}=this.value;renderApps()">
+        ${r.start > r.end ? '<span class="dim">(overnight)</span>' : ""}</span>` :
+        `<span class="dim">${r.on ? "any time" : "off"}</span>`}
+    </div>`;
+  }).join("");
+}
+function toggleDay(k, d, on) {
+  const r = prof().apps[k]; r.days = r.days.filter(x => x !== d); if (on) r.days.push(d); r.days.sort();
+}
+
 function renderContacts() {
   $("contacts").innerHTML = prof().persona.contacts.map((c, i) => `
     <div class="row" style="margin-bottom:6px">
@@ -318,13 +356,14 @@ function collect() {
 }
 async function save() {
   collect();
-  try { await api("/admin/config", {method: "PUT", body: JSON.stringify(cfg)}); await load(); status("Saved", "ok", 2500); loadDevices(); }
+  try { await api("/admin/config", {method: "PUT", body: JSON.stringify({...cfg, _rev: rev})}); await load(); status("Saved", "ok", 2500); loadDevices(); }
   catch (e) { status("Not saved: " + e.message, "bad"); }
 }
 async function newToken() {
   if (!prof().id || !prof().api_token) return status("Save first", "bad");
   if (!confirm("Make a new phone key for " + (prof().name || "this rider") + "? Their phone will need the new one.")) return;
-  prof().api_token = (await api(`/admin/profiles/${prof().id}/new-key`, {method: "POST"})).api_token;
+  const k = await api(`/admin/profiles/${prof().id}/new-key`, {method: "POST"});
+  prof().api_token = k.api_token; rev = k.rev;
   $("token").textContent = prof().api_token;
 }
 function addProfile() {

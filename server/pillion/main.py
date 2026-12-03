@@ -193,7 +193,7 @@ async def health():
 async def hello(auth: tuple = Depends(phone_auth)):
     """The phone checks its settings work."""
     cfg, prof = auth
-    return {"ok": True, "profile": prof["name"], "buttons": len(prof["buttons"])}
+    return {"ok": True, "profile": prof["name"], "buttons": len(prof["buttons"]), "apps": config.app_rules(prof)}
 
 
 @app.post("/api/suggest")
@@ -215,10 +215,30 @@ async def suggest(body: dict, auth: tuple = Depends(phone_auth)):
 
 
 @app.post("/api/ping")
-async def ping(_: tuple = Depends(phone_auth)):
+async def ping(auth: tuple = Depends(phone_auth)):
     """Heartbeat while Android Auto is connected (or testing). Recording
-    happens in phone_auth."""
-    return {"ok": True}
+    happens in phone_auth. The reply carries the app rules so changes made on
+    the web page reach the phone within a minute."""
+    return {"ok": True, "apps": config.app_rules(auth[1])}
+
+
+@app.get("/api/apps")
+async def apps(auth: tuple = Depends(phone_auth)):
+    return {"apps": config.app_rules(auth[1])}
+
+
+@app.post("/api/apps/{key}")
+async def set_app(key: str, body: dict, auth: tuple = Depends(phone_auth)):
+    """Mute / unmute one app from the car or the phone: body {"on": bool}."""
+    if key not in config.APP_CATALOG:
+        raise HTTPException(404, "no such app")
+    pid = auth[1]["id"]
+    cfg = config.load()  # fresh copy: edit and save in one go
+    prof = next(p for p in cfg["profiles"] if p["id"] == pid)
+    prof.setdefault("apps", {}).setdefault(key, {})["on"] = bool(body.get("on"))
+    config.save(cfg)
+    log.info("%s turned %s %s", prof["name"], config.APP_CATALOG[key]["name"], "on" if body.get("on") else "off")
+    return {"apps": config.app_rules(prof)}
 
 
 @app.post("/api/warm")
@@ -280,11 +300,18 @@ async def index(_: dict = Depends(admin_auth)):
 
 @app.get("/admin/config")
 async def get_config(cfg: dict = Depends(admin_auth)):
-    return {"config": config.masked(cfg), "presets": config.PROVIDER_PRESETS}
+    return {"config": config.masked(cfg), "presets": config.PROVIDER_PRESETS, "rev": config.revision(),
+            "apps": {k: {"name": v["name"], "tested": v["tested"]} for k, v in config.APP_CATALOG.items()}}
 
 
 @app.put("/admin/config")
 async def put_config(body: dict, cfg: dict = Depends(admin_auth)):
+    # A page opened before a change from the car/phone (e.g. muting an app)
+    # must not quietly undo it.
+    rev = body.pop("_rev", None)
+    if rev is not None and rev != config.revision():
+        raise HTTPException(409, "Settings were changed from a phone or the car since this page was opened. "
+                                 "Reload the page (your unsaved edits here will be lost).")
     new = config.unmask(body, cfg)
     # Phone keys are made here, never taken from the browser.
     old_tokens = {p["id"]: p["api_token"] for p in cfg["profiles"]}
@@ -300,7 +327,7 @@ async def put_config(body: dict, cfg: dict = Depends(admin_auth)):
     new["profiles"] = profiles
     config.save(config._merge(config.DEFAULTS, new))
     ride._zone_cache["at"] = 0
-    return {"ok": True}
+    return {"ok": True, "rev": config.revision()}
 
 
 @app.post("/admin/profiles/{profile_id}/new-key")
@@ -310,7 +337,7 @@ async def new_key(profile_id: str, cfg: dict = Depends(admin_auth)):
         raise HTTPException(404, "no such rider")
     prof["api_token"] = secrets.token_urlsafe(32)
     config.save(cfg)
-    return {"api_token": prof["api_token"]}
+    return {"api_token": prof["api_token"], "rev": config.revision()}
 
 
 @app.get("/admin/devices")

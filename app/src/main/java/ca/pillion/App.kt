@@ -3,6 +3,7 @@ package ca.pillion
 import android.app.Application
 import android.util.Log
 import androidx.car.app.connection.CarConnection
+import ca.pillion.data.AppRules
 import ca.pillion.data.ChatLine
 import ca.pillion.data.Server
 import ca.pillion.data.Settings
@@ -22,6 +23,7 @@ class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     lateinit var settings: Settings
     lateinit var server: Server
+    lateinit var rules: AppRules
     lateinit var inbox: Inbox
     lateinit var speaker: Speaker
     lateinit var location: LocationTracker
@@ -37,6 +39,8 @@ class App : Application() {
         super.onCreate()
         settings = Settings(this)
         server = Server(settings)
+        rules = AppRules(this)
+        server.onRules = rules::update
         speaker = Speaker(this)
         location = LocationTracker(this)
         notifier = Notifier(this)
@@ -64,6 +68,7 @@ class App : Application() {
         if (active) {
             location.start()
             scope.launch { server.warm() } // load the AI model before the first message
+            scope.launch { runCatching { server.apps() } } // latest app rules
             // Check in every minute so the server's settings page shows "online".
             heartbeat = scope.launch {
                 while (isActive) { delay(60_000); server.ping() }

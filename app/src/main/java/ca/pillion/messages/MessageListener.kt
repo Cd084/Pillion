@@ -19,9 +19,10 @@ class MessageListener : NotificationListenerService() {
     private val lastSeen = mutableMapOf<String, String>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        val appName = APPS[sbn.packageName] ?: return
         val app = application as App
         if (!app.active) return
+        // Only apps this rider has switched on, and only inside their hours.
+        val appName = app.rules.readNow(sbn.packageName) ?: return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         try {
@@ -83,11 +84,5 @@ class MessageListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "Pillion.Listener"
-        val APPS = mapOf(
-            "com.whatsapp" to "WhatsApp",
-            "com.whatsapp.w4b" to "WhatsApp",
-            "com.google.android.apps.messaging" to "Messages",
-            "com.Slack" to "Slack",
-        )
     }
 }
