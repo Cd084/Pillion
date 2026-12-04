@@ -229,16 +229,12 @@ its app list.
    is ticked.
 4. Pillion must be installed in the phone's main profile, not a work profile or
    Samsung Secure Folder.
-5. Newer Android Auto versions hide templated apps that weren't installed from
-   the Play Store, even with Unknown sources on. Install from a computer with
-   USB debugging, naming the Play Store as the installer:
-
-   ```sh
-   adb install -r -i com.android.vending Pillion-0.5.0.apk
-   ```
-
-   Do the same for each update. Installing an update by tapping the APK on the
-   phone hides Pillion again.
+5. **Known problem:** Android Auto 17.x and later hide every sideloaded app built
+   with the Car App Library, even with Unknown sources on. Android Auto's log
+   shows `CAR.VALIDATOR: Package DENIED; failed all other checks [ca.pillion]`.
+   Unknown sources now only covers media and messaging-notification apps.
+   Setting the Play Store as the installer doesn't help, because Android Auto
+   checks with the Play Store itself. A fix is being worked on.
 
 ## Building
 
