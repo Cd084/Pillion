@@ -229,6 +229,16 @@ its app list.
    is ticked.
 4. Pillion must be installed in the phone's main profile, not a work profile or
    Samsung Secure Folder.
+5. Newer Android Auto versions hide templated apps that weren't installed from
+   the Play Store, even with Unknown sources on. Install from a computer with
+   USB debugging, naming the Play Store as the installer:
+
+   ```sh
+   adb install -r -i com.android.vending Pillion-0.5.0.apk
+   ```
+
+   Do the same for each update. Installing an update by tapping the APK on the
+   phone hides Pillion again.
 
 ## Building
 
