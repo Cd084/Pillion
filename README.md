@@ -20,6 +20,19 @@ came from.
                                                        [1] [2] [3] → [ YES ] [ NO ]
 ```
 
+## Screenshots
+
+Each rider sets up their own people, apps, calendars, AI and Home Assistant on
+their settings page. The admin manages riders and the server.
+
+| People (with addresses and blocking) | Apps and quiet hours |
+|---|---|
+| ![People](docs/screenshots/rider-people.png) | ![Apps](docs/screenshots/rider-apps.png) |
+| **Home Assistant buttons for the car screen** | **Admin: riders, permissions and phones** |
+| ![Home Assistant](docs/screenshots/rider-home-assistant.png) | ![Admin](docs/screenshots/admin-riders.png) |
+
+The screenshots show made-up riders.
+
 ## What it does
 
 - **Reads incoming messages** from WhatsApp, Google/Samsung Messages and Slack.
@@ -203,6 +216,20 @@ attached to each [release](../../releases).
 To test at home, turn on "Work without Android Auto" and use "Try a pretend
 message".
 
+### Pillion doesn't show up in Android Auto
+
+Android Auto only lists sideloaded apps when it's been told to, and it caches
+its app list.
+
+1. Check that **Unknown sources** is still on in Android Auto's developer
+   settings. Android Auto updates sometimes turn it off.
+2. Force-stop Android Auto (Android settings → Apps → Android Auto → Force stop),
+   or restart the phone, then reconnect.
+3. Look in Android Auto settings → **Customize launcher** and make sure Pillion
+   is ticked.
+4. Pillion must be installed in the phone's main profile, not a work profile or
+   Samsung Secure Folder.
+
 ## Building
 
 - **App:** `./gradlew :app:assembleRelease`. Signing comes from
@@ -219,3 +246,9 @@ message".
 - Test Teams, Signal, Telegram, Messenger and Discord. Adding an app is one line
   in `APP_CATALOG` in `server/pillion/config.py`, with no app update.
 - Per-rider usage limits for the system AI.
+- Screenshots of the car screens.
+
+## Licence
+
+Copyright © 2026 Cd084. No licence has been chosen yet, so all rights are
+reserved for now.
