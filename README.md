@@ -69,7 +69,8 @@ The screenshots show made-up riders.
 ```
 
 - **The phone app** (`app/`, Kotlin): reads message notifications, speaks
-  through your earbuds, and shows the Android Auto screens (Car App Library).
+  through your earbuds, and shows the Android Auto screens (as a media app:
+  big YES / NO tiles).
   It sends a message's text, your GPS fix and upcoming calendar events to the
   server only when a message arrives.
 - **The server** (`server/`, Python/FastAPI, Docker): holds the settings and
@@ -229,12 +230,10 @@ its app list.
    is ticked.
 4. Pillion must be installed in the phone's main profile, not a work profile or
    Samsung Secure Folder.
-5. **Known problem:** Android Auto 17.x and later hide every sideloaded app built
-   with the Car App Library, even with Unknown sources on. Android Auto's log
-   shows `CAR.VALIDATOR: Package DENIED; failed all other checks [ca.pillion]`.
-   Unknown sources now only covers media and messaging-notification apps.
-   Setting the Play Store as the installer doesn't help, because Android Auto
-   checks with the Play Store itself. A fix is being worked on.
+5. Early versions were built with the Car App Library, which Android Auto
+   17.x and later hide when sideloaded (`CAR.VALIDATOR: Package DENIED` in its
+   log). Pillion is now a media app, which Android Auto still shows with
+   Unknown sources on. Update to the latest version.
 
 ## Building
 

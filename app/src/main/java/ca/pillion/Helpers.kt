@@ -24,12 +24,9 @@ import android.os.Looper
 import android.os.Handler
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import androidx.car.app.notification.CarAppExtender
-import androidx.car.app.notification.CarPendingIntent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import ca.pillion.car.PillionCarAppService
 import ca.pillion.data.Fix
 import ca.pillion.messages.Conversation
 import ca.pillion.messages.Phase
@@ -81,6 +78,8 @@ class Speaker(context: Context, private val settings: Settings) {
      * text has been fully spoken; not if it was cut off.
      */
     fun say(text: String, add: Boolean = false, then: (() -> Unit)? = null) {
+        // Debug builds only: the PC test rig shows what was said.
+        if (BuildConfig.DEBUG) android.util.Log.i("Pillion.Say", text)
         if (!ready.value) { pending += text to add; return }
         audio.requestAudioFocus(focus)
         val id = "pillion-${n++}"
@@ -161,7 +160,7 @@ class LocationTracker(private val context: Context) {
     }
 }
 
-/** Heads-up alerts on the car screen. Tapping one opens that conversation. */
+/** A phone notification for each message Pillion is handling (silent: it speaks instead). */
 class Notifier(private val context: Context) {
     private val nm = NotificationManagerCompat.from(context)
 
@@ -175,15 +174,11 @@ class Notifier(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun show(c: Conversation) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val open = Intent(Intent.ACTION_VIEW)
-            .setComponent(ComponentName(context, PillionCarAppService::class.java))
-            .setData(Uri.fromParts("pillion", "conversation", c.id))
-        val tap = CarPendingIntent.getCarApp(context, c.id.hashCode(), open, 0)
         val text = when (c.phase) {
             Phase.READY -> "${c.latest}  ·  ${c.options.size} replies ready"
             Phase.FAILED -> "${c.latest}  ·  no replies: ${c.error}"
             Phase.THINKING -> c.latest
-        }.let { if (c.isLong) "Long message · tap for a summary" else it }
+        }.let { if (c.isLong) "Long message" else it }
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_chat)
             .setContentTitle("${c.sender} · ${c.app}")
@@ -192,14 +187,6 @@ class Notifier(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(true) // a new message re-alerts: the inbox cancels first
             .setAutoCancel(true)
-            .extend(
-                CarAppExtender.Builder()
-                    .setContentTitle("${c.sender} · ${c.app}")
-                    .setContentText(text)
-                    .setContentIntent(tap)
-                    .setImportance(NotificationManager.IMPORTANCE_HIGH)
-                    .build()
-            )
             .build()
         nm.notify(c.id, 1, n)
     }

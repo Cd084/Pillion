@@ -20,7 +20,7 @@ class MessageListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val app = application as App
-        if (!app.active) return
+        if (!app.active && !app.checkCar()) return
         // Only apps this rider has switched on, and only inside their hours.
         val appName = app.rules.readNow(sbn.packageName) ?: return
         val n0 = sbn.notification.extras
@@ -61,7 +61,9 @@ class MessageListener : NotificationListenerService() {
                 ?: lines.lastOrNull { !it.me }?.sender
                 ?: n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return null
         } else {
-            // App didn't use MessagingStyle: fall back to the plain title/text.
+            // App didn't use MessagingStyle: fall back to the plain title/text,
+            // but only for something that can be answered (not "Device pairing" notices).
+            if (findReply(n) == null) return null
             val t = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return null
             val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return null
             lines = listOf(ChatLine(sender = t, text = text, ts = n.`when`))

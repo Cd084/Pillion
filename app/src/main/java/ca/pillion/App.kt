@@ -1,6 +1,7 @@
 package ca.pillion
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.car.app.connection.CarConnection
 import ca.pillion.data.AppRules
@@ -49,14 +50,31 @@ class App : Application() {
         notifier = Notifier(this)
         inbox = Inbox(this, scope)
 
-        CarConnection(this).type.observeForever { type ->
-            val connected = type == CarConnection.CONNECTION_TYPE_PROJECTION
-            if (connected == _carConnected.value) return@observeForever
-            _carConnected.value = connected
-            Log.i("Pillion", "Android Auto ${if (connected) "connected" else "disconnected"}")
-            updateRiding()
-        }
+        CarConnection(this).type.observeForever { type -> setCar(type == CarConnection.CONNECTION_TYPE_PROJECTION) }
+        // Android Auto only tells the car apps it accepts when it connects, and
+        // it no longer accepts sideloaded ones. So also ask it directly, now
+        // and then and whenever a message comes in.
+        scope.launch { while (isActive) { checkCar(); delay(30_000) } }
         updateRiding()
+    }
+
+    private fun setCar(connected: Boolean) {
+        if (connected == _carConnected.value) return
+        _carConnected.value = connected
+        Log.i("Pillion", "Android Auto ${if (connected) "connected" else "disconnected"}")
+        updateRiding()
+    }
+
+    /** Ask Android Auto whether it's running. Same question CarConnection asks. */
+    fun checkCar(): Boolean {
+        val connected = runCatching {
+            contentResolver.query(Uri.parse("content://androidx.car.app.connection"), arrayOf("CarConnectionState"),
+                null, null, null)?.use { c ->
+                c.moveToNext() && c.getInt(c.getColumnIndexOrThrow("CarConnectionState")) == CarConnection.CONNECTION_TYPE_PROJECTION
+            }
+        }.getOrNull()
+        if (connected != null) setCar(connected)
+        return _carConnected.value
     }
 
     private var heartbeat: Job? = null

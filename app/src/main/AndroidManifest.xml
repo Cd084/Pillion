@@ -9,14 +9,17 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Read only: what the rider has on, sent with a message for context. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
-    <!-- Lets the car app show its own screens and notifications on the car display. -->
-    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <!-- The car screens are a media library service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <!-- Find the TTS engine on Android 11+ package visibility rules. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Asking Android Auto whether it's connected. -->
+        <provider android:authorities="androidx.car.app.connection" />
     </queries>
 
     <application
@@ -31,9 +34,6 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
-        <meta-data
-            android:name="androidx.car.app.minCarApiLevel"
-            android:value="1" />
 
         <activity
             android:name=".MainActivity"
@@ -46,15 +46,16 @@
             </intent-filter>
         </activity>
 
-        <!-- The Android Auto side. IOT is the category for apps that control
-             home devices; it is what lets a sideloaded app show up in the
-             launcher. -->
+        <!-- The Android Auto side, as a media app: Messages, Home and Apps tabs.
+             (Android Auto 17+ hides sideloaded Car App Library apps but still
+             shows sideloaded media apps.) -->
         <service
-            android:name=".car.PillionCarAppService"
-            android:exported="true">
+            android:name=".car.PillionMediaService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
             <intent-filter>
-                <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.IOT" />
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 

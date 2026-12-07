@@ -16,3 +16,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "Pillion"
 include(":app")
+// PC test rig's fake messenger (see sim/README.md).
+include(":simchat")
+project(":simchat").projectDir = file("sim/simchat")

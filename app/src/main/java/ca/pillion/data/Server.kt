@@ -45,6 +45,15 @@ data class SuggestRequest(
     val location: Fix? = null,
     val answers: List<Answer> = emptyList(),
     val calendar: List<CalEvent> = emptyList(),
+    /** "first": the two best replies. "next": the rider said NO to those, so ask
+     *  one yes/no question or offer two new replies. */
+    val stage: String = "first",
+    /** Replies the rider said NO to. */
+    val rejected: List<String> = emptyList(),
+    /** The reply the rider said was close ("" = none was). */
+    val close_to: String = "",
+    /** Enough questions: offer replies now. */
+    val must_reply: Boolean = false,
 )
 
 @Serializable

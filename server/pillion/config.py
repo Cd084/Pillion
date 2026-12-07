@@ -68,6 +68,9 @@ APP_CATALOG: dict[str, dict[str, Any]] = {
     "messenger": {"name": "Facebook Messenger", "packages": ["com.facebook.orca"], "tested": False},
     "discord": {"name": "Discord", "packages": ["com.discord"], "tested": False},
 }
+# The PC test rig's fake messenger (sim/simchat). Only listed when the server runs in sim mode.
+if os.environ.get("PILLION_SIM"):
+    APP_CATALOG["sim"] = {"name": "Sim Chat", "packages": ["ca.pillion.sim"], "tested": True}
 
 # Per rider and app: on/off, and optionally "only during these hours".
 # days: 0 = Monday ... 6 = Sunday. start > end means overnight (22:00-06:00).

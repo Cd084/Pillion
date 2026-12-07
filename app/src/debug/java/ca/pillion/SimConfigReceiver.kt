@@ -1,0 +1,26 @@
+package ca.pillion
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import ca.pillion.data.Settings
+
+/**
+ * Debug builds only: lets the PC test rig (sim/) set the server and key over adb
+ *   adb shell am broadcast -n ca.pillion.debug/ca.pillion.SimConfigReceiver \
+ *       --es server http://10.0.2.2:8699 --es token KEY --ez always_on false
+ * Guarded by the DUMP permission, which only adb (shell) and the system hold.
+ */
+class SimConfigReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val s = Settings(context)
+        intent.getStringExtra("server")?.let { s.serverUrl = it }
+        intent.getStringExtra("token")?.let { s.token = it }
+        intent.getStringExtra("speech_mode")?.let { s.speechMode = it }
+        if (intent.hasExtra("always_on")) s.alwaysOn = intent.getBooleanExtra("always_on", false)
+        s.cfClientId = intent.getStringExtra("cf_id") ?: s.cfClientId
+        s.cfClientSecret = intent.getStringExtra("cf_secret") ?: s.cfClientSecret
+        Log.i("Pillion.Sim", "configured: server=${s.serverUrl} always_on=${s.alwaysOn}")
+    }
+}

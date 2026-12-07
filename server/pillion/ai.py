@@ -45,10 +45,11 @@ OPTIONS_SCHEMA: dict[str, Any] = {
 }
 
 SYSTEM_PROMPT = """You help a motorcyclist answer text messages while riding. \
-They cannot type or speak; they will hear your options read aloud through earbuds \
-and pick one with a single tap on a small screen.
+They cannot type or speak. They hear your options read aloud through earbuds, \
+one at a time, and answer each with a big YES or NO button. Nothing else.
 
-Return JSON with "summary" and an "options" array of exactly {count} items.
+Return JSON with "summary" and an "options" array. The input's "task" says how \
+many options and which kinds; follow it exactly.
 
 "summary": if the input has "write_a_summary": true, a spoken summary of the \
 new messages (those since the rider last wrote) in at most 25 words, in the \
@@ -59,14 +60,21 @@ Each option is either:
 - kind "reply": a message ready to send as-is, written as the rider, in the \
 rider's voice and in {language}. "text" is the full message. "label" is a very \
 short version (max 6 words) for the screen. "answers" is [].
-- kind "question": something you need to know from the rider to write a better \
-reply (e.g. "Are you heading to Sarah's place?"). "text" is the question, \
-"label" a max-6-word version, and "answers" 2-4 very short choices (e.g. \
-["Yes", "No", "Later"]).
+- kind "question": a question for the rider, answerable with YES or NO, whose \
+answer tells you what to write (e.g. "Are you heading to Sarah's place?", \
+"Do you want to say yes to dinner?"). "text" is the question, "label" a \
+max-6-word version, and "answers" is ["Yes", "No"].
 
 Rules:
-- Order the options best first. Usually give 2-3 replies and at most 1 question; \
-give no question if the right reply is obvious or the rider already answered questions.
+- Order replies best first: the first one is read first.
+- Never offer a reply the rider already turned down (rejected_replies), or one \
+that only rewords it. Never ask a question the rider already answered.
+- Questions go to the rider, about what THEY want to say, in plain words with one \
+idea each: "Do you want to say yes?", "Should I say you'll be late?", "Do you want \
+to suggest another day?". Never mention "rejected" replies or "options" in a question.
+- rider_answered holds the rider's private YES/NO answers to your questions. The \
+other person never saw them: use them to decide what to write, but never refer to \
+them in a reply ("as I said", "I already said yes").
 - Use the ride context (moving, heading home, ETA, time, place) to make replies \
 specific: real ETAs as clock times like "about 6:15", "be there in 20 min".
 - Never invent facts that aren't in the context: no made-up stops (gas, shopping), \
@@ -107,6 +115,31 @@ def _new_words(req: dict) -> int:
     return n
 
 
+def task_for(req: dict) -> str:
+    """What this request must return, from where the rider is in the YES / NO steps.
+
+    first: the two best replies. next: the rider said NO to the replies so far;
+    ask one yes/no question, or offer two new replies (must_reply: replies now).
+    Phones from before the YES / NO steps send no stage and get the old mix."""
+    stage = req.get("stage")
+    if stage == "first":
+        return "Exactly 2 options, both kind \"reply\": the two best replies, best first."
+    if stage == "next":
+        close = (req.get("close_to") or "").strip()
+        why = (f'The rider said NO to the replies in rejected_replies, but said this one was close: "{close}". '
+               "Keep what was right about it and change what was probably wrong (tone, detail, time, yes vs no)."
+               if close else
+               "The rider said NO to the replies in rejected_replies, and none of them was close. "
+               "Work out what they want to say instead (maybe the opposite answer, or a different point).")
+        if req.get("must_reply"):
+            return why + " Now give exactly 2 options, both kind \"reply\", best first, using what the rider answered."
+        return (why + " Either give exactly 1 option of kind \"question\" (a YES/NO question whose answer "
+                "would change the reply), or, if you already know enough, exactly 2 options of kind \"reply\". "
+                "Prefer a question when you are unsure what they want.")
+    return ("2-3 options of kind \"reply\" and at most 1 of kind \"question\"; no question if the right "
+            "reply is obvious or the rider already answered questions.")
+
+
 def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
     persona = prof["persona"]
     sender = req.get("sender") or "Someone"
@@ -134,7 +167,9 @@ def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
         },
         "ride": ride,
         "rider_answered": req.get("answers", []),
+        "rejected_replies": req.get("rejected", []),
         "write_a_summary": _new_words(req) > LONG_WORDS,
+        "task": task_for(req),
     }
     return "Write the options for the newest message.\n\n" + json.dumps(payload, indent=1, ensure_ascii=False)
 
@@ -154,9 +189,8 @@ def _parse(text: str) -> dict:
         txt = (o.get("text") or "").strip()
         if not txt:
             continue
-        answers = [str(a).strip() for a in (o.get("answers") or []) if str(a).strip()][:4]
-        if kind == "question" and len(answers) < 2:
-            answers = ["Yes", "No"]
+        # Questions are answered with the YES / NO buttons, whatever the model says.
+        answers = ["Yes", "No"] if kind == "question" else []
         opts.append({"kind": kind, "label": (o.get("label") or txt)[:60], "text": txt,
                      "answers": answers if kind == "question" else []})
     if not opts:
@@ -260,6 +294,39 @@ def _drop_made_up_times(out: dict, ride: dict) -> dict:
     return out
 
 
+def _fit_stage(out: dict, req: dict) -> dict:
+    """Hold the model to the task, since small models drift: the first round and
+    must_reply get replies only; otherwise one question or replies, not a mix.
+    Replies the rider already turned down are dropped."""
+    stage = req.get("stage")
+    if stage not in ("first", "next"):
+        return out
+    turned_down = {_norm(t) for t in req.get("rejected", [])}
+    answered = {_norm(a.get("question")) for a in req.get("answers", [])}
+    replies = [o for o in out["options"] if o["kind"] == "reply" and _norm(o["text"]) not in turned_down]
+    questions = [o for o in out["options"] if o["kind"] == "question" and _norm(o["text"]) not in answered]
+    if not replies and not questions and out["options"]:
+        raise Repeat("only turned-down replies or answered questions")
+    if stage == "next" and not req.get("must_reply") and questions and len(replies) < 2:
+        out["options"] = questions[:1]   # it wants to ask
+    elif replies:
+        out["options"] = replies[:2]
+    elif questions and not req.get("must_reply"):
+        out["options"] = questions[:1]
+    else:
+        raise Repeat("no new replies")
+    return out
+
+
+class Repeat(AIError):
+    """The model only repeated what the rider already turned down or answered."""
+
+
+def _norm(s) -> str:
+    """For spotting repeats: lower case, letters and digits only."""
+    return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
+
+
 def _hm(s: str) -> set[str]:
     """'3:30pm', '15:30', 'at 3', '3 pm' -> the clock times it could mean
     ({'15:30'}, {'03:00', '15:00'}), to check a reply against the calendar."""
@@ -318,7 +385,18 @@ async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str
             out = await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15), allow_lan)
             if _new_words(req) <= LONG_WORDS:
                 out["summary"] = ""  # short: the phone reads it as is
-            return _drop_made_up_times(out, ride)
+            try:
+                return _fit_stage(_drop_made_up_times(out, ride), req)
+            except Repeat as e:
+                # Small models repeat themselves (a turned-down reply, a question
+                # already answered). Once more, this time demanding new replies.
+                log.info("retrying %s: %s", pid, e)
+                again = {**req, "must_reply": True}
+                out = await run_provider(providers[pid], system, build_user_prompt(again, ride, prof),
+                                         float(ai.get("timeout_s") or 15), allow_lan)
+                if _new_words(req) <= LONG_WORDS:
+                    out["summary"] = ""
+                return _fit_stage(_drop_made_up_times(out, ride), again)
         except Exception as e:  # try the fallback
             log.warning("provider %s failed: %r", pid, e)
             errors.append(f"{providers[pid].get('name') or pid}: {type(e).__name__}: {e}")
