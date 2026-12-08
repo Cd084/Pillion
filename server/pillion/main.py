@@ -19,13 +19,14 @@ import secrets
 import sqlite3
 import time
 from collections import defaultdict, deque
+from datetime import datetime
 from pathlib import Path
 
 import segno
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import agenda, ai, config, ha, ride
+from . import agenda, ai, config, ha, learn, ride
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("pillion")
@@ -286,8 +287,40 @@ async def _context(cfg: dict, prof: dict, req: dict, tz) -> dict:
         safe(agenda.people(cfg, prof, req.get("sender") or "", req.get("conversation") or "", loc, tz), "people"))
     if events:
         info["calendar"] = events
+    nav = ride.navigation(req.get("nav"), info, events, people, datetime.now(tz))
+    if nav:
+        info["navigation"] = nav
     req["_people"] = people
     return info
+
+
+def _clean(result: dict) -> dict:
+    """Drop what's kept for training before a result leaves the server."""
+    result.pop("_system", None)
+    result.pop("_prompt", None)
+    return result
+
+
+_styling: set[str] = set()
+
+
+async def _update_style(cfg: dict, prof: dict, contact: str) -> None:
+    """Rewrite the rider's style notes for this person (and overall) when
+    enough new replies have been sent. Runs in the background after a send."""
+    for who in learn.style_due(prof["id"], contact):
+        key = f"{prof['id']}|{who}"
+        if key in _styling:
+            continue
+        _styling.add(key)
+        try:
+            items, n = learn.style_material(prof["id"], who)
+            notes = await ai.write_style(cfg, prof, who, items)
+            learn.save_style(prof["id"], who, notes, n)
+            log.info("style notes for %s / %s updated from %d replies", prof["name"], who, n)
+        except Exception as e:
+            log.warning("style notes for %s / %s failed: %r", prof["name"], who, e)
+        finally:
+            _styling.discard(key)
 
 
 def _phone_tz(request: Request) -> str | None:
@@ -332,7 +365,7 @@ async def _try(cfg: dict, prof: dict, body: dict, tz, use: str | None) -> JSONRe
     except ai.AIError as e:
         return JSONResponse({"error": str(e), "ride": ride_info}, status_code=502)
     result["ride"] = ride_info
-    return result
+    return _clean(result)
 
 
 # ---------------------------------------------------------------- phone API
@@ -358,15 +391,21 @@ async def suggest(body: dict, request: Request, auth: tuple = Depends(phone_auth
     if config.blocked(prof, body.get("sender") or "", body.get("conversation") or ""):
         return JSONResponse({"error": "blocked"}, status_code=403)  # the phone drops it quietly
     body["messages"] = remember_and_merge(prof["id"], body)
+    round_id = learn.start_or_update(prof["id"], body)
+    # What the rider sent before, and how they write: the learning part.
+    body["_examples"] = learn.examples(prof["id"], body)
+    body["_style"] = learn.style_notes(prof["id"], body)
     ride_info = await _context(cfg, prof, body, ride.zone(cfg, prof, _phone_tz(request)))
     try:
         result = await ai.suggest(cfg, prof, body, ride_info)
     except ai.AIError as e:
         log.warning("suggest failed: %s", e)
         return JSONResponse({"error": str(e)}, status_code=502)
+    learn.offered(round_id, result, result.get("_system", ""), result.get("_prompt", ""))
     result["ride"] = ride_info
-    log.info("suggest for %s via %s in %ss", prof["name"], result.get("provider"), result.get("seconds"))
-    return result
+    log.info("suggest for %s via %s in %ss (%d examples)", prof["name"], result.get("provider"),
+             result.get("seconds"), len(body["_examples"]))
+    return _clean(result)
 
 
 @app.post("/api/ping")
@@ -413,8 +452,12 @@ async def phone_login_link(request: Request, auth: tuple = Depends(phone_auth)):
 
 @app.post("/api/sent")
 async def sent(body: dict, auth: tuple = Depends(phone_auth)):
-    record_sent(auth[1]["id"], body.get("app", ""), body.get("conversation") or body.get("sender", ""),
-                body.get("text", ""))
+    cfg, prof = auth
+    conv = body.get("conversation") or body.get("sender", "")
+    record_sent(prof["id"], body.get("app", ""), conv, body.get("text", ""))
+    contact = learn.sent(prof["id"], body.get("app", ""), conv, body.get("text", ""))
+    if contact:
+        asyncio.create_task(_update_style(cfg, prof, contact))
     return {"ok": True}
 
 
@@ -555,6 +598,47 @@ async def rider_forget_device(device_id: str, auth: tuple = Depends(rider_auth))
     return {"ok": True}
 
 
+@app.get("/rider/api/learning")
+async def rider_learning(auth: tuple = Depends(rider_auth)):
+    """How the replies are landing, the learned style notes, and people the
+    rider has chatted with who aren't in their People list yet."""
+    _, prof, _ = auth
+    known = [c["match"].lower() for c in prof["persona"].get("contacts", []) if c.get("match")]
+    with _db() as c:
+        threads = c.execute("SELECT thread, MAX(ts) FROM msg WHERE profile=? GROUP BY thread ORDER BY 2 DESC LIMIT 60",
+                            (prof["id"],)).fetchall()
+    seen = []
+    for t, _ts in threads:
+        app_name, _, who = t.partition("|")
+        if who and not any(k in who.lower() for k in known) and who not in [s["name"] for s in seen]:
+            seen.append({"name": who, "app": app_name})
+    return {**learn.summary(prof["id"]), "new_people": seen[:20]}
+
+
+@app.delete("/rider/api/learning")
+async def rider_forget_learning(auth: tuple = Depends(rider_auth)):
+    learn.forget(auth[1]["id"])
+    return {"ok": True}
+
+
+@app.delete("/rider/api/learning/style/{contact}")
+async def rider_forget_style(contact: str, auth: tuple = Depends(rider_auth)):
+    learn.forget(auth[1]["id"], contact)
+    return {"ok": True}
+
+
+def _jsonl(rows: list[dict], name: str) -> Response:
+    return Response("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + ("\n" if rows else ""),
+                    media_type="application/x-ndjson",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/rider/api/export")
+async def rider_export(auth: tuple = Depends(rider_auth)):
+    """The rider's own training data (JSONL)."""
+    return _jsonl(learn.export(auth[1]["id"]), "pillion-training.jsonl")
+
+
 @app.post("/rider/api/logout")
 async def rider_logout(auth: tuple = Depends(rider_auth)):
     with _db() as c:
@@ -651,6 +735,7 @@ async def admin_remove_rider(pid: str, cfg: dict = Depends(admin_auth)):
         c.execute("DELETE FROM session WHERE profile=?", (pid,))
         c.execute("DELETE FROM login WHERE profile=?", (pid,))
         c.execute("DELETE FROM device WHERE profile=?", (pid,))
+    learn.forget(pid)
     return {"ok": True}
 
 
@@ -678,6 +763,12 @@ async def admin_forget_device(pid: str, device_id: str, _: dict = Depends(admin_
     with _db() as c:
         c.execute("DELETE FROM device WHERE profile=? AND id=?", (pid, device_id))
     return {"ok": True}
+
+
+@app.get("/admin/export")
+async def admin_export(_: dict = Depends(admin_auth)):
+    """Every rider's training data (JSONL), for fine-tuning a model."""
+    return _jsonl(learn.export(), "pillion-training-all.jsonl")
 
 
 @app.post("/admin/test")

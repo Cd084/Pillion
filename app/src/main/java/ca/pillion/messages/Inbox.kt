@@ -241,6 +241,7 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
                 calendar = app.calendar.events(app.settings.hiddenCalendars),
                 stage = if (first) "first" else "next", rejected = c.rejected, close_to = c.closeTo,
                 must_reply = c.asked >= ReplyFlow.MAX_QUESTIONS,
+                nav = Navigation.current(),
             )
             try {
                 val s = app.server.suggest(req)

@@ -72,6 +72,37 @@ async def home(cfg: dict, prof: dict) -> tuple[float, float] | None:
     return None
 
 
+def navigation(nav: dict | None, info: dict, events: list[dict], people: list[dict], now: datetime) -> dict | None:
+    """The route set in Google Maps / Waze, as the phone read it from the maps
+    app's notification: time and distance left and the arrival time, but not
+    where to. Places we know (home, people's addresses, calendar places) whose
+    road time matches are offered as a guess."""
+    if not nav or nav.get("minutes_left") is None:
+        return None
+    left = float(nav["minutes_left"])
+    out = {"app": str(nav.get("app") or "maps")[:30], "minutes_left": round(left)}
+    if nav.get("km_left") is not None:
+        out["km_left"] = round(float(nav["km_left"]), 1)
+    out["arrive_at"] = (now + timedelta(minutes=left)).strftime("%H:%M")
+    if nav.get("next"):
+        out["next_turn"] = str(nav["next"])[:80]
+    tol = max(4.0, left * 0.15)
+    guesses = []
+    if "minutes_to_home_by_road" in info:
+        guesses.append((abs(info["minutes_to_home_by_road"] - left), "home"))
+    for p in people:
+        m = (p.get("their_place") or {}).get("minutes_by_road")
+        if m is not None:
+            guesses.append((abs(m - left), f"{p['name']}'s place"))
+    for e in events:
+        if e.get("minutes_by_road") is not None:
+            guesses.append((abs(e["minutes_by_road"] - left), e.get("title") or "a calendar event"))
+    close = sorted(g for g in guesses if g[0] <= tol)
+    if close:
+        out["probably_heading_to"] = close[0][1]
+    return out
+
+
 async def describe(cfg: dict, prof: dict, loc: dict | None, tz: ZoneInfo) -> dict:
     now = datetime.now(tz)
     ride: dict = {"local_time": now.strftime("%A %H:%M")}

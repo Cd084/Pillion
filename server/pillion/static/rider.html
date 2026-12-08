@@ -77,14 +77,37 @@ button.small { padding:4px 10px; font-size:13px; }
     <div><label>Number of reply options</label><input id="r-count" type="number" min="2" max="6"></div>
   </div>
   <label>About you</label><textarea id="p-about" placeholder="e.g. I ride a motorcycle to work; my girlfriend Sarah and I live together."></textarea>
+  <div class="row">
+    <div><label>Your work</label><input id="p-work" placeholder="e.g. site manager at a builder, start at 7"></div>
+    <div><label>Your usual week</label><input id="p-routine" placeholder="e.g. ride to work Mon–Fri, gym Tue and Thu evenings"></div>
+  </div>
   <label>How you write</label><textarea id="p-style"></textarea>
+  <div class="row">
+    <div><label>Emoji</label><select id="p-emoji">
+      <option value="">Let it learn</option><option value="never">Never</option>
+      <option value="match">Only if they use them</option><option value="some">Now and then</option><option value="lots">Lots</option></select></div>
+    <div><label>How you sign off</label><input id="p-signoff" placeholder='e.g. "x" with family, "Cheers" at work'></div>
+  </div>
+  <label>Never say</label><input id="p-avoid" placeholder='e.g. "no worries", swearing, "hun"'>
 </section>
 
 <section>
   <h2>People</h2>
-  <p class="hint">Notes help the AI sound right with each person. With an address, replies can say "on my way to you, 20 min" when you're riding there. <b>Blocked</b>: their messages are never read out or answered, and never leave your phone.</p>
+  <p class="hint">Who someone is and how you talk to them makes the biggest difference: a work colleague gets a clear, polite reply, your partner a casual one. With an address, replies can say "on my way to you, 20 min" when you're riding there. <b>Blocked</b>: their messages are never read out or answered, and never leave your phone.</p>
   <div id="people"></div>
   <div class="btns"><button class="small" onclick="addPerson()">Add a person</button></div>
+  <div id="new-people"></div>
+</section>
+
+<section>
+  <h2>Learning</h2>
+  <p class="hint">Pillion learns from what you do with each reply: what you send, what you say NO to, and which one was close. Your past choices with each person, and notes on how you write to them, go to the AI with every new message.</p>
+  <div id="learn-stats" class="dim">Loading…</div>
+  <div id="learn-styles"></div>
+  <div class="btns">
+    <a href="/rider/api/export" download><button class="small" type="button">Download training data</button></a>
+    <button class="small" onclick="forgetLearning()">Forget everything learned</button>
+  </div>
 </section>
 
 <section>
@@ -250,7 +273,8 @@ function render() {
   $("p-tz").placeholder = "From your phone (now " + Intl.DateTimeFormat().resolvedOptions().timeZone + ")";
   $("r-language").value = P.replies.language; $("r-count").value = P.replies.count;
   $("p-about").value = P.persona.about; $("p-style").value = P.persona.style;
-  renderPeople(); renderApps();
+  for (const k of ["work", "routine", "emoji", "signoff", "avoid"]) $("p-" + k).value = P.persona[k] || "";
+  renderPeople(); renderApps(); loadLearning();
   const C = P.calendar;
   $("cal-on").checked = C.on; $("cal-phone").checked = C.phone;
   $("cal-before").value = C.hours_before; $("cal-after").value = C.hours_after;
@@ -282,8 +306,13 @@ function renderPeople() {
     <div class="person ${c.blocked ? "blocked" : ""}">
       <div class="row">
         <div style="flex:0 1 200px"><label>Name (as it shows in the app)</label><input value="${esc(c.match)}" oninput="P.persona.contacts[${i}].match=this.value"></div>
-        <div><label>Notes</label><input placeholder="e.g. my girlfriend, we live together" value="${esc(c.notes)}" oninput="P.persona.contacts[${i}].notes=this.value"></div>
+        <div style="flex:0 1 170px"><label>Who they are</label><select onchange="P.persona.contacts[${i}].relationship=this.value">${opts(RELS, c.relationship)}</select></div>
+        <div style="flex:0 1 190px"><label>How you write to them</label><select onchange="P.persona.contacts[${i}].tone=this.value">${opts(TONES, c.tone)}</select></div>
       </div>
+      <div class="row">
+        <div><label>Notes</label><input placeholder="e.g. my girlfriend, we live together; my boss, keep it short" value="${esc(c.notes)}" oninput="P.persona.contacts[${i}].notes=this.value"></div>
+      </div>
+      ${learnedFor(c.match)}
       <div class="row" style="align-items:flex-end">
         <div><label>Their address (optional)</label><input placeholder="e.g. 45 Elm St, Springfield" value="${esc(c.address || "")}" oninput="P.persona.contacts[${i}].address=this.value"></div>
         <div style="flex:0 0 auto"><label class="check"><input type="checkbox" ${c.blocked ? "checked" : ""} onchange="P.persona.contacts[${i}].blocked=this.checked;renderPeople()"> Blocked</label></div>
@@ -291,7 +320,47 @@ function renderPeople() {
       </div>
     </div>`).join("") || '<p class="dim">No one yet.</p>';
 }
-function addPerson() { P.persona.contacts.push({id: rid(), match: "", notes: "", address: "", blocked: false}); renderPeople(); }
+function addPerson(name = "", relationship = "") {
+  P.persona.contacts.push({id: rid(), match: name, relationship, tone: "", notes: "", address: "", blocked: false});
+  renderPeople(); renderNewPeople();
+}
+const RELS = [["", "—"], ["partner", "Partner"], ["family", "Family"], ["close_friend", "Close friend"], ["friend", "Friend"],
+              ["work", "Work colleague"], ["client", "Client / customer"], ["other", "Other"]];
+const TONES = [["", "Match the chat"], ["casual", "Casual"], ["friendly", "Friendly"], ["professional", "Professional"], ["formal", "Formal"]];
+const opts = (list, v) => list.map(([k, t]) => `<option value="${k}" ${k === (v || "") ? "selected" : ""}>${t}</option>`).join("");
+
+// ---- learning
+let L = null;
+const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
+function learnedFor(name) {
+  const s = L && name && L.styles.find(x => x.contact.toLowerCase() === name.toLowerCase());
+  return s ? `<p class="hint" style="margin:8px 0 0">Learned: ${esc(s.notes)}
+    <button class="small" data-who="${esc(s.contact)}" onclick="forgetStyle(this.dataset.who)">Forget</button></p>` : "";
+}
+async function loadLearning() {
+  try { L = await api("/rider/api/learning"); } catch (e) { $("learn-stats").textContent = e.message; return; }
+  $("learn-stats").innerHTML = L.messages ? `Last ${L.days} days: <b>${L.messages}</b> messages, you replied to <b>${L.replied}</b>.
+    You sent the <b>first</b> reply offered ${pct(L.first_reply_picked, L.replied)} of the time, and one of the offered
+    replies ${pct(L.an_offered_reply_picked, L.replied)}${L.avg_steps > 1 ? `, after ${L.avg_steps} steps on average` : ""}.
+    <br>${L.examples_total} sent replies to learn from.` : "Nothing learned yet: it starts with your next ride.";
+  const overall = L.styles.find(s => s.contact === "*");
+  $("learn-styles").innerHTML = overall ? `<p class="hint">How you write overall: ${esc(overall.notes)}
+    <button class="small" onclick="forgetStyle('*')">Forget</button></p>` : "";
+  renderPeople(); renderNewPeople();
+}
+function renderNewPeople() {
+  const have = P.persona.contacts.map(c => (c.match || "").toLowerCase()).filter(Boolean);
+  const list = (L ? L.new_people : []).filter(p => !have.some(h => p.name.toLowerCase().includes(h)));
+  $("new-people").innerHTML = list.length ? `<p class="hint" style="margin:14px 0 6px">People you've had messages from:</p>` +
+    list.map(p => `<button class="small" style="margin:0 6px 6px 0" data-who="${esc(p.name)}" onclick="addPerson(this.dataset.who)">+ ${esc(p.name)} <span class="dim">${esc(p.app)}</span></button>`).join("") : "";
+}
+async function forgetStyle(who) {
+  await api(`/rider/api/learning/style/${encodeURIComponent(who)}`, {method: "DELETE"}); loadLearning();
+}
+async function forgetLearning() {
+  if (!confirm("Forget everything Pillion has learned from your replies? Your settings and people stay.")) return;
+  await api("/rider/api/learning", {method: "DELETE"}); loadLearning();
+}
 const rid = () => Math.random().toString(36).slice(2, 10);
 
 // ---- apps
@@ -427,7 +496,8 @@ function collect() {
   P.name = $("p-name").value.trim() || "Rider";
   P.timezone = $("p-tz").value.trim();
   P.replies = {language: $("r-language").value || "English", count: +$("r-count").value || 4};
-  Object.assign(P.persona, {about: $("p-about").value, style: $("p-style").value});
+  Object.assign(P.persona, {about: $("p-about").value, style: $("p-style").value, work: $("p-work").value,
+    routine: $("p-routine").value, emoji: $("p-emoji").value, signoff: $("p-signoff").value, avoid: $("p-avoid").value});
   Object.assign(P.calendar, {on: $("cal-on").checked, phone: $("cal-phone").checked,
     hours_before: +$("cal-before").value || 0, hours_after: +$("cal-after").value || 10});
   const m = document.querySelector("input[name=ai-mode]:checked");

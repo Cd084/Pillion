@@ -175,7 +175,8 @@ async def people(cfg: dict, prof: dict, sender: str, conversation: str, loc: dic
     for c in prof["persona"].get("contacts", []):
         if c.get("blocked") or not c.get("match") or c["match"].lower() not in hay:
             continue
-        item = {"name": c["match"], "notes": c.get("notes", "")}
+        item = {k: v for k, v in (("name", c["match"]), ("relationship", c.get("relationship", "")),
+                                  ("tone", c.get("tone", "")), ("notes", c.get("notes", ""))) if v}
         if c.get("address"):
             spot = await places.geocode(cfg, c["address"])
             if spot:

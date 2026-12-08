@@ -35,6 +35,10 @@ data class CalEvent(
     val private: Boolean = false,
 )
 
+/** The route set in a maps app: time and distance left (no destination). */
+@Serializable
+data class Nav(val app: String, val minutes_left: Double, val km_left: Double? = null, val next: String = "")
+
 @Serializable
 data class SuggestRequest(
     val app: String,
@@ -54,6 +58,8 @@ data class SuggestRequest(
     val close_to: String = "",
     /** Enough questions: offer replies now. */
     val must_reply: Boolean = false,
+    /** The route in Google Maps / Waze, if one is set. */
+    val nav: Nav? = null,
 )
 
 @Serializable

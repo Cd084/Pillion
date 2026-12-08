@@ -89,7 +89,15 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     "persona": {
         "about": "I'm riding my motorcycle and can't type. Keep replies short and natural.",
         "style": "Casual, friendly, short. No emojis unless the other person uses them.",
-        # [{id, match, notes, address, blocked}]; "blocked": never read or answer them
+        "work": "",      # what they do, e.g. "site manager at a builder, start 7am"
+        "routine": "",   # their usual week, e.g. "ride to work Mon-Fri, gym Tue/Thu evenings"
+        "emoji": "",     # "", never, match, some, lots
+        "signoff": "",   # e.g. "x" with family, "Cheers" at work
+        "avoid": "",     # words or topics never to use
+        # [{id, match, relationship, tone, notes, address, blocked}]
+        # relationship: partner, family, close_friend, friend, work, client, other
+        # tone: "" (match the chat), casual, friendly, professional, formal
+        # "blocked": never read or answer them
         "contacts": [],
     },
     "replies": {"count": 4, "language": "English"},

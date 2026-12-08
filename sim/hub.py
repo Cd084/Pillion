@@ -468,6 +468,14 @@ async def ai_chat(body: dict):
         payload = json.loads(user[user.find("{"):])
     except ValueError:
         payload = {}
+    if "replies" in payload and AI.mode != "ollama":
+        # The server learning how the rider writes (style notes).
+        sent = [r.get("rider_sent", "") for r in payload["replies"]]
+        notes = (f"Sim notes from {len(sent)} replies to {payload.get('chat')}: short, "
+                 + ("signs off with x. " if any(s.rstrip().endswith("x") for s in sent) else "no sign-off. ")
+                 + ("Uses emoji." if any(ord(ch) > 0x2000 for s in sent for ch in s) else "No emoji."))
+        log("ai", f"Style notes asked for ({payload.get('chat')})")
+        return {"model": "sim", "message": {"role": "assistant", "content": json.dumps({"notes": notes})}, "done": True}
     who = payload.get("chat", {}).get("from", "?")
     log("ai", f"Reply options asked for ({AI.mode}) - message from {who}")
     emit("ai_prompt", prompt=payload)

@@ -95,7 +95,37 @@ who is asking (partner, family, close friend); with work contacts or groups say 
 - Keep replies short like real texts. Match the tone of the chat.
 - If the message needs no answer (e.g. "ok", a thumbs up), offer short \
 acknowledgements.
+- "rider" describes the rider (work, routine, how they write, emoji use, sign-off, \
+things never to say). Follow it.
+- Each person in what_the_rider_knows_about_them may have a relationship \
+(partner, family, friend, work...) and a tone (casual, professional...). Write \
+to them in that tone: a work colleague gets a polite, clear reply; a partner or \
+friend a casual one. No tone given: match how the chat reads.
+- how_the_rider_writes holds notes learned from the replies the rider really \
+sent. past_replies are real examples: what someone wrote, what the rider sent, \
+and replies they turned down. Copy the rider's length, wording, greetings, \
+emoji and sign-offs from them; avoid what they turned down. Never copy an old \
+reply's facts (times, places, plans) into a new one.
+- ride.navigation means the rider has a route set in a maps app: minutes_left \
+and arrive_at are real, so use them for ETAs ("be there about 4:30"). The maps \
+app doesn't say where to; probably_heading_to is a guess from known places that \
+match the route time. Offer it as one option or ask, never as certain.
 """
+
+STYLE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"notes": {"type": "string"}},
+    "required": ["notes"],
+    "additionalProperties": False,
+}
+
+STYLE_PROMPT = """You describe how someone writes text messages, so another AI \
+can write replies that sound like them. You get replies they really sent (with \
+what the other person wrote, and replies they turned down). Return JSON \
+{"notes": "..."}: at most 60 words, plain observations only: length, greeting, \
+sign-off, emoji, punctuation, formality, phrases they use, what they avoid \
+(from the turned-down ones). No names of places, times or plans. If there's \
+too little to tell, say only what is clear."""
 
 
 class AIError(Exception):
@@ -140,6 +170,26 @@ def task_for(req: dict) -> str:
             "reply is obvious or the rider already answered questions.")
 
 
+EMOJI = {"never": "never uses emoji", "match": "uses emoji only if the other person does",
+         "some": "uses the odd emoji", "lots": "uses emoji a lot"}
+
+
+def rider_view(prof: dict) -> dict:
+    """What the rider told us about themselves, without the empty fields."""
+    p = prof["persona"]
+    v = {"name": prof.get("name") or "the rider", "about": p.get("about", ""), "style": p.get("style", ""),
+         "work": p.get("work", ""), "routine": p.get("routine", ""),
+         "emoji": EMOJI.get(p.get("emoji") or "", ""), "sign_off": p.get("signoff", ""),
+         "never_say": p.get("avoid", "")}
+    return {k: s for k, s in v.items() if s}
+
+
+def person_view(c: dict) -> dict:
+    v = {"name": c["match"], "relationship": c.get("relationship", ""), "tone": c.get("tone", ""),
+         "notes": c.get("notes", "")}
+    return {k: s for k, s in v.items() if s}
+
+
 def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
     persona = prof["persona"]
     sender = req.get("sender") or "Someone"
@@ -148,11 +198,12 @@ def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
     people = req.get("_people")
     if people is None:
         hay = (sender + " " + (req.get("conversation") or "")).lower()
-        people = [{"name": c["match"], "notes": c.get("notes", "")} for c in persona.get("contacts", [])
+        people = [person_view(c) for c in persona.get("contacts", [])
                   if c.get("match") and not c.get("blocked") and c["match"].lower() in hay]
     payload = {
-        "rider": {"name": prof.get("name") or "the rider",
-                  "about": persona.get("about", ""), "style": persona.get("style", "")},
+        "rider": rider_view(prof),
+        "how_the_rider_writes": req.get("_style") or {},
+        "past_replies": req.get("_examples") or [],
         "chat": {
             "app": req.get("app"),
             "conversation": req.get("conversation"),
@@ -204,12 +255,12 @@ def _parse(text: str) -> dict:
 OLLAMA_CTX = 8192
 
 
-async def _ollama(p: dict, system: str, user: str, timeout: float, allow_lan: bool) -> str:
+async def _ollama(p: dict, system: str, user: str, timeout: float, allow_lan: bool, schema: dict) -> str:
     body = {
         "model": p["model"],
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "stream": False,
-        "format": OPTIONS_SCHEMA,
+        "format": schema,
         "think": False,  # thinking models are far too slow for this
         "keep_alive": "60m",
         "options": {"temperature": 0.6, "num_ctx": OLLAMA_CTX},
@@ -223,7 +274,7 @@ async def _ollama(p: dict, system: str, user: str, timeout: float, allow_lan: bo
         return r.json()["message"]["content"]
 
 
-async def _anthropic(p: dict, system: str, user: str, timeout: float, allow_lan: bool) -> str:
+async def _anthropic(p: dict, system: str, user: str, timeout: float, allow_lan: bool, schema: dict) -> str:
     client = anthropic.AsyncAnthropic(api_key=p.get("api_key") or None, timeout=timeout, max_retries=0)
     resp = await client.beta.messages.create(
         model=p["model"] or "claude-opus-5-5",
@@ -231,7 +282,7 @@ async def _anthropic(p: dict, system: str, user: str, timeout: float, allow_lan:
         system=system,
         messages=[{"role": "user", "content": user}],
         output_config={"effort": p.get("effort") or "low",
-                       "format": {"type": "json_schema", "schema": OPTIONS_SCHEMA}},
+                       "format": {"type": "json_schema", "schema": schema}},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
     )
@@ -240,7 +291,7 @@ async def _anthropic(p: dict, system: str, user: str, timeout: float, allow_lan:
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
-async def _openai(p: dict, system: str, user: str, timeout: float, allow_lan: bool) -> str:
+async def _openai(p: dict, system: str, user: str, timeout: float, allow_lan: bool, schema: dict) -> str:
     headers = {"Content-Type": "application/json"}
     if p.get("api_key"):
         headers["Authorization"] = f"Bearer {p['api_key']}"
@@ -269,7 +320,7 @@ def _drop_made_up_times(out: dict, ride: dict) -> dict:
     context, replies that promise a time or duration are dropped. Times that
     come from the calendar (event times, arrival at an event) are allowed, and
     durations are allowed when there's a road time to an event."""
-    if "minutes_to_home_by_road" in ride:
+    if "minutes_to_home_by_road" in ride or (ride.get("navigation") or {}).get("minutes_left") is not None:
         return out
     events = ride.get("calendar") or []
     known = " ".join(f"{e.get('when', '')} {e.get('would_arrive', '')}" for e in events)
@@ -351,7 +402,7 @@ async def run_provider(p: dict, system: str, user: str, timeout: float, allow_la
     if not caller:
         raise AIError(f"unknown provider type {p.get('type')}")
     t0 = time.monotonic()
-    raw = await caller(p, system, user, timeout, allow_lan)
+    raw = await caller(p, system, user, timeout, allow_lan, OPTIONS_SCHEMA)
     out = _parse(raw)
     out["provider"] = p.get("name") or p.get("id")
     out["seconds"] = round(time.monotonic() - t0, 2)
@@ -385,6 +436,7 @@ async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str
             out = await run_provider(providers[pid], system, user, float(ai.get("timeout_s") or 15), allow_lan)
             if _new_words(req) <= LONG_WORDS:
                 out["summary"] = ""  # short: the phone reads it as is
+            out["_system"], out["_prompt"] = system, user  # kept with the round, for training
             try:
                 return _fit_stage(_drop_made_up_times(out, ride), req)
             except Repeat as e:
@@ -396,11 +448,32 @@ async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str
                                          float(ai.get("timeout_s") or 15), allow_lan)
                 if _new_words(req) <= LONG_WORDS:
                     out["summary"] = ""
+                out["_system"], out["_prompt"] = system, user
                 return _fit_stage(_drop_made_up_times(out, ride), again)
         except Exception as e:  # try the fallback
             log.warning("provider %s failed: %r", pid, e)
             errors.append(f"{providers[pid].get('name') or pid}: {type(e).__name__}: {e}")
     raise AIError("; ".join(errors))
+
+
+async def write_style(cfg: dict, prof: dict, who: str, items: list[dict]) -> str:
+    """Short notes on how the rider writes (to one person, or overall), from
+    replies they really sent. Uses the rider's primary AI, then the fallback."""
+    ai, allow_lan = connections(cfg, prof)
+    providers = {p["id"]: p for p in ai.get("providers", [])}
+    user = json.dumps({"chat": "all of the rider's chats" if who == "*" else who, "replies": items},
+                      indent=1, ensure_ascii=False)
+    for pid in [i for i in dict.fromkeys([ai.get("primary"), ai.get("fallback")]) if i in providers]:
+        p = providers[pid]
+        try:
+            raw = await CALLERS[p["type"]](p, STYLE_PROMPT, user, 60.0, allow_lan, STYLE_SCHEMA)
+            s = raw.strip()
+            notes = json.loads(s[s.find("{"):s.rfind("}") + 1]).get("notes", "")
+            if notes:
+                return str(notes)
+        except Exception as e:
+            log.warning("style notes via %s failed: %r", pid, e)
+    raise AIError("no AI could write style notes")
 
 
 async def warm(cfg: dict, prof: dict) -> None:

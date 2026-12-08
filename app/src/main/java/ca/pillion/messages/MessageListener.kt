@@ -20,6 +20,10 @@ class MessageListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val app = application as App
+        if (sbn.packageName in Navigation.APPS) {
+            runCatching { Navigation.posted(sbn.packageName, sbn.notification) }
+            return
+        }
         if (!app.active && !app.checkCar()) return
         // Only apps this rider has switched on, and only inside their hours.
         val appName = app.rules.readNow(sbn.packageName) ?: return
@@ -42,6 +46,10 @@ class MessageListener : NotificationListenerService() {
         } catch (e: Exception) {
             Log.w(TAG, "could not read ${sbn.packageName} notification", e)
         }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.packageName in Navigation.APPS) Navigation.removed(sbn.packageName, sbn.notification)
     }
 
     private fun parse(appName: String, pkg: String, n: Notification): Conversation? {
