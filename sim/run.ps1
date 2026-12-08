@@ -82,6 +82,8 @@ Say "Installing Sim Chat and Pillion (debug)"
 & $adb @d install -r -g $pillionApk | Out-Null
 & $adb @d shell cmd notification allow_listener ca.pillion.debug/ca.pillion.messages.MessageListener
 & $adb @d shell pm grant ca.pillion.debug android.permission.ACCESS_BACKGROUND_LOCATION 2>$null
+# Lets the riding screen come up over other apps when a message arrives.
+& $adb @d shell appops set ca.pillion.debug SYSTEM_ALERT_WINDOW allow 2>$null
 $token = (Get-Content "$root\sim\data\rider.json" | ConvertFrom-Json).token
 # With the DHU, Android Auto really is connected; without it, pretend the car is.
 $alwaysOn = if ($Dhu) { "false" } else { "true" }

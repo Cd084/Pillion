@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Read only: what the rider has on, sent with a message for context. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Riding with the phone: bring the riding screen up when a message arrives. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- "Display over other apps": lets the riding screen come up over maps. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- The car screens are a media library service. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -45,6 +49,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The phone's riding screen: the same YES / NO questions, for riders
+             without Android Auto. Shows over the lock screen. -->
+        <activity
+            android:name=".ride.RideActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="ca.pillion.ride"
+            android:excludeFromRecents="false"
+            android:theme="@style/Theme.Pillion" />
 
         <!-- The Android Auto side, as a media app: Messages, Home and Apps tabs.
              (Android Auto 17+ hides sideloaded Car App Library apps but still

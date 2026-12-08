@@ -227,7 +227,7 @@ def record_sent(profile_id: str, app_name: str, conversation: str, text: str) ->
 
 # ---------------------------------------------------------------- devices
 # Each phone sends a random id, its model, the app version and what it is
-# doing (car / testing / idle). While active it checks in every minute, so
+# doing (car / phone / testing / idle). While active it checks in every minute, so
 # "seen in the last ONLINE_S seconds and not idle" means online.
 
 ONLINE_S = 150
@@ -263,7 +263,7 @@ def _device_rows(pid: str | None = None) -> dict[str, list[dict]]:
     for prof, dev, name, ver, mode, ip, first, last in rows:
         out[prof].append({"id": dev, "name": name, "version": ver, "mode": mode, "ip": ip,
                           "first_seen": first, "last_seen": last, "ago": now - last,
-                          "online": now - last < ONLINE_S and mode in ("car", "testing")})
+                          "online": now - last < ONLINE_S and mode in ("car", "phone", "testing")})
     return out
 
 

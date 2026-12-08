@@ -1,6 +1,8 @@
 package ca.pillion
 
 import android.Manifest
+import android.app.NotificationManager
+import android.os.Build
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -55,6 +57,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import ca.pillion.messages.MessageListener
 import ca.pillion.messages.Phase
+import ca.pillion.ride.RideActivity
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -95,6 +98,7 @@ class MainActivity : ComponentActivity() {
         var hidden by remember { mutableStateOf(s.hiddenCalendars) }
         val ttsReady by app.speaker.ready.collectAsState()
         val car by app.carConnected.collectAsState()
+        val riding by app.phoneRide.collectAsState()
         val inbox by app.inbox.items.collectAsState()
         val rules by app.rules.rules.collectAsState()
         var appsMsg by remember { mutableStateOf("") }
@@ -107,6 +111,15 @@ class MainActivity : ComponentActivity() {
             Text("Pillion", style = MaterialTheme.typography.headlineMedium)
             Text(if (car) "Android Auto connected" else "Android Auto not connected",
                 color = if (car) MaterialTheme.colorScheme.primary else Color.Gray)
+
+            // No Android Auto screen: ride with the phone on the bars instead.
+            Button({ startActivity(Intent(this@MainActivity, RideActivity::class.java)) },
+                Modifier.fillMaxWidth().height(72.dp)) {
+                Text(if (riding) "Open the riding screen" else "Start riding", style = MaterialTheme.typography.titleLarge)
+            }
+            if (riding) OutlinedButton({ app.setPhoneRide(false) }, Modifier.fillMaxWidth()) { Text("Stop riding") }
+            else Text("Big YES / NO buttons on the phone, for riding without Android Auto. With Android Auto, its screen works on its own.",
+                color = Color.Gray, style = MaterialTheme.typography.bodySmall)
 
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Server", style = MaterialTheme.typography.titleMedium)
@@ -156,8 +169,20 @@ class MainActivity : ComponentActivity() {
                         .putExtra(AndroidSettings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
                             ComponentName(this@MainActivity, MessageListener::class.java).flattenToString()))
                 }
-                Need("Show alerts on the car screen", granted(Manifest.permission.POST_NOTIFICATIONS)) {
+                Need("Notifications", granted(Manifest.permission.POST_NOTIFICATIONS)) {
                     askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                }
+                Need("Bring the riding screen up over other apps (maps)", AndroidSettings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")))
+                }
+                // Android 14+: bringing the riding screen up on a locked phone needs this.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    Need("Bring the riding screen up on a locked phone",
+                        getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
+                        startActivity(Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                            android.net.Uri.parse("package:$packageName")))
+                    }
                 }
                 Need("Calendars (so replies know what you have on)", granted(Manifest.permission.READ_CALENDAR)) {
                     askPermissions.launch(arrayOf(Manifest.permission.READ_CALENDAR))
@@ -176,8 +201,8 @@ class MainActivity : ComponentActivity() {
                 Text("Options", style = MaterialTheme.typography.titleMedium)
                 Text("When a message arrives", color = Color.Gray)
                 listOf(
-                    "announce" to "Say who it's from, then I tap Read or Summary",
-                    "all" to "Read the message and replies straight away",
+                    "announce" to "Say who it's from and ask if I want to hear it",
+                    "all" to "Read the message straight away",
                     "off" to "Say nothing",
                 ).forEach { (k, label) ->
                     Row(Modifier.fillMaxWidth().clickable { mode = k; s.speechMode = k }, verticalAlignment = Alignment.CenterVertically) {

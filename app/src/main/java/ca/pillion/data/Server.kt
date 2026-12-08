@@ -221,6 +221,10 @@ class Settings(context: Context) {
     var cfClientSecret: String
         get() = prefs.getString("cf_secret", "") ?: ""
         set(v) = prefs.edit().putString("cf_secret", v.trim()).apply()
+    /** Riding with the phone's own riding screen (no Android Auto). */
+    var phoneRide: Boolean
+        get() = prefs.getBoolean("phone_ride", false)
+        set(v) = prefs.edit().putBoolean("phone_ride", v).apply()
     /** Handle messages even without Android Auto connected (for testing at home). */
     var alwaysOn: Boolean
         get() = prefs.getBoolean("always_on", false)

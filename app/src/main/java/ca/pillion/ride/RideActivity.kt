@@ -1,0 +1,408 @@
+package ca.pillion.ride
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ca.pillion.App
+import ca.pillion.R
+import ca.pillion.data.HaButton
+import ca.pillion.messages.Conversation
+import ca.pillion.messages.Phase
+import ca.pillion.messages.Speech
+import ca.pillion.messages.Step
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * The phone's riding screen: the same YES / NO questions as Android Auto, for
+ * riders with the phone mounted on the bars and earbuds in. Huge buttons, one
+ * question at a time, and Pillion says everything out loud.
+ *
+ * It stays on, shows over the lock screen, and comes up by itself when a
+ * message arrives (see [ca.pillion.Notifier.popUp]). Opening it starts
+ * riding; "Stop" ends it.
+ */
+class RideActivity : ComponentActivity() {
+    private val app get() = application as App
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (stopAsked(intent)) return
+        if (!app.phoneRide.value) app.setPhoneRide(true)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFF5A524), background = Color.Black, surface = Color.Black)) {
+                Surface(Modifier.fillMaxSize(), color = Color.Black) { RideScreen() }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        stopAsked(intent)
+    }
+
+    /** "Stop riding" from the notification. */
+    private fun stopAsked(i: Intent?): Boolean {
+        if (i?.getBooleanExtra(EXTRA_STOP, false) != true) return false
+        app.setPhoneRide(false)
+        finish()
+        return true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.rideScreenShowing = true
+        app.notifier.clearPopUp()
+    }
+
+    override fun onPause() {
+        app.rideScreenShowing = false
+        super.onPause()
+    }
+
+    // ---- screen ------------------------------------------------------------------
+
+    private enum class Tab(val label: String, val icon: Int) {
+        MESSAGES("Messages", R.drawable.ic_chat), HOME("Home", R.drawable.ic_garage), APPS("Apps", R.drawable.ic_apps)
+    }
+
+    @Composable
+    private fun RideScreen() {
+        var tab by rememberSaveable { mutableStateOf(Tab.MESSAGES) }
+        val items by app.inbox.items.collectAsState()
+        // A new message: back to Messages, wherever the rider was.
+        LaunchedEffect(items.firstOrNull()?.id, items.firstOrNull()?.stepSeq) {
+            if (items.isNotEmpty() && items.first().step == Step.ANNOUNCE) tab = Tab.MESSAGES
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TopBar()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (tab) {
+                    Tab.MESSAGES -> MessagesTab { tab = Tab.HOME }
+                    Tab.HOME -> HomeTab()
+                    Tab.APPS -> AppsTab()
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tab.entries.forEach { t ->
+                    // Icon above the word, so "Messages" fits a third of a narrow phone.
+                    BigButton(t.label, t.icon, if (t == tab) Color(0xFF475569) else Color(0xFF1E293B),
+                        Modifier.weight(1f).heightIn(min = 72.dp), fontSize = 18.sp, iconSize = 28.dp) { tab = t }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TopBar() {
+        val car by app.carConnected.collectAsState()
+        val speaking by app.ride.speaking.collectAsState()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Pillion", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF5A524))
+                Text(when {
+                    speaking -> "Speaking…"
+                    car -> "Riding · Android Auto connected"
+                    else -> "Riding"
+                }, fontSize = 15.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            BigButton("Stop", R.drawable.ic_close, Color(0xFF1E293B), Modifier.heightIn(min = 52.dp).width(120.dp),
+                fontSize = 18.sp, iconSize = 22.dp, horizontal = true) {
+                app.setPhoneRide(false); finish()
+            }
+        }
+    }
+
+    // ---- messages ------------------------------------------------------------------
+
+    @Composable
+    private fun MessagesTab(showHome: () -> Unit) {
+        val items by app.inbox.items.collectAsState()
+        val card by app.ride.card.collectAsState()
+        // The conversation being answered, else the newest one waiting.
+        val c = items.firstOrNull { it.id == card.conv } ?: items.firstOrNull()
+        if (c == null) Idle(card, showHome) else Question(c, items.size - 1)
+    }
+
+    @Composable
+    private fun Question(c: Conversation, others: Int) {
+        val waiting = c.step == Step.WAIT && c.phase != Phase.FAILED
+        val detail = app.ride.detail(c).takeIf { it != "${c.from} · ${c.app}" } ?: ""
+        // The car heading carries the reply's label (its tiles can't show the text);
+        // here the whole reply is right under it, so just ask.
+        val question = if (c.step == Step.OFFER && detail.isNotBlank()) "Send reply ${c.pick + 1}?"
+                       else Speech.screen(c)
+        Answer(
+            from = "${c.from} · ${c.app}" + if (others > 0) "   ·   $others more waiting" else "",
+            question = question, detail = detail,
+            yesLabel = if (waiting) "Wait" else "YES", yesColour = if (waiting) Color(Look.SLATE) else Color(Look.GREEN),
+            yesIcon = if (waiting) R.drawable.ic_repeat else R.drawable.ic_check,
+            onYes = { if (!waiting) app.ride.choose(c.id, c.stepSeq, true) },
+            onNo = { app.ride.choose(c.id, c.stepSeq, false) },
+            onAgain = { app.ride.replay(c.id) },
+            extra = if (c.step == Step.INTRO && c.isLong) ("Read all" to { app.ride.readAll(c.id) }) else null,
+        )
+    }
+
+    /**
+     * One question and its big buttons. Portrait: the question on top, YES and
+     * NO stacked under it, "Say it again" at the bottom. Landscape: the question
+     * on the left, the buttons on the right. Everything is sized by weight, so
+     * any screen gets the whole height without scrolling or clipping.
+     */
+    @Composable
+    private fun Answer(
+        from: String, question: String, detail: String,
+        yesLabel: String = "YES", yesColour: Color = Color(Look.GREEN), yesIcon: Int = R.drawable.ic_check,
+        noLabel: String = "NO", onYes: () -> Unit, onNo: () -> Unit, onAgain: (() -> Unit)?,
+        extra: Pair<String, () -> Unit>? = null,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth > maxHeight
+            val promptMax = maxHeight * 0.36f
+            val buttons: @Composable ColumnScope.() -> Unit = {
+                BigButton(yesLabel, yesIcon, yesColour, Modifier.weight(1f).fillMaxWidth(), horizontal = true, onClick = onYes)
+                BigButton(noLabel, R.drawable.ic_close, Color(Look.RED), Modifier.weight(1f).fillMaxWidth(), horizontal = true, onClick = onNo)
+                Row(Modifier.weight(0.55f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onAgain != null) BigButton("Say it again", R.drawable.ic_volume, Color(Look.BLUE),
+                        Modifier.weight(1f).fillMaxHeight(), fontSize = 22.sp, iconSize = 30.dp, horizontal = true, onClick = onAgain)
+                    if (extra != null) BigButton(extra.first, R.drawable.ic_volume, Color(Look.SLATE),
+                        Modifier.weight(1f).fillMaxHeight(), fontSize = 22.sp, iconSize = 30.dp, horizontal = true, onClick = extra.second)
+                }
+            }
+            if (wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Prompt(from, question, detail, Modifier.weight(1f).fillMaxHeight(), lines = 8)
+                Column(Modifier.weight(1.1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp), content = buttons)
+            } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // The question gets up to a third of the height; the buttons the rest.
+                Prompt(from, question, detail, Modifier.fillMaxWidth().heightIn(max = promptMax), lines = 3)
+                Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp), content = buttons)
+            }
+        }
+    }
+
+    @Composable
+    private fun Prompt(from: String, question: String, detail: String, modifier: Modifier, lines: Int) {
+        Column(modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFF111827)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(from, fontSize = 16.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(question, fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotBlank()) Text(detail, fontSize = 20.sp, lineHeight = 25.sp, color = Color(0xFFD1D5DB),
+                maxLines = lines, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    /** Nothing waiting: the last result, then the Home buttons (no need to switch tabs). */
+    @Composable
+    private fun Idle(card: Card, showHome: () -> Unit) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF111827)).padding(14.dp)) {
+                val done = card.id == "done"
+                Text(if (done) card.title else "No messages waiting", fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (done) card.subtitle else "New ones are read out as they arrive", fontSize = 18.sp,
+                    color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) { HomeTab() }
+        }
+    }
+
+    // ---- home --------------------------------------------------------------------------
+
+    @Composable
+    private fun HomeTab() {
+        val buttons by app.ride.buttons.collectAsState()
+        val error by app.ride.buttonsError.collectAsState()
+        val card by app.ride.card.collectAsState()
+        val scope = rememberCoroutineScope()
+        var asking by remember { mutableStateOf<HaButton?>(null) }
+        // Keep the states fresh while this is on screen.
+        LaunchedEffect(Unit) { while (true) { app.ride.loadButtons(); delay(10_000) } }
+
+        val b = asking
+        val a = b?.action
+        if (b != null && a != null) {
+            // "Open the garage?" as one big question, like a message.
+            LaunchedEffect(b.id) { app.speaker.say("${a.label} ${b.label}?") }
+            Answer(from = "Home", question = "${a.label} ${b.label}?", detail = "It's ${b.state} now",
+                yesLabel = "YES, ${a.label.lowercase()}",
+                onYes = { asking = null; scope.launch { app.ride.pressIf(b.id, a.service) } },
+                onNo = { asking = null; app.ride.leave(b.id) }, onAgain = null)
+            return
+        }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The last thing pressed, and what Home Assistant says now.
+            if (card.id.startsWith("ha")) Text("${card.title}: ${card.subtitle}", fontSize = 18.sp, color = Color(0xFFF5A524),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when {
+                buttons.isEmpty() && error != null -> Message("Can't reach Home Assistant", error ?: "")
+                buttons.isEmpty() -> Message("No buttons", "Add Home Assistant buttons on your settings page")
+                else -> LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(buttons, key = { it.id }) { btn ->
+                        Tile(btn.label, btn.state.replaceFirstChar { it.uppercase() }, Look.iconFor(btn), Color(Look.colourFor(btn))) {
+                            if (btn.confirm && btn.action != null) asking = btn
+                            else scope.launch { app.ride.tapButton(btn.id) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- apps ----------------------------------------------------------------------------
+
+    @Composable
+    private fun AppsTab() {
+        val rules by app.rules.rules.collectAsState()
+        val scope = rememberCoroutineScope()
+        if (rules.isEmpty()) { Message("No apps yet", "Connect to your server in the Pillion app"); return }
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(rules.sortedByDescending { it.on }, key = { it.key }) { r ->
+                val on = r.on
+                Row(Modifier.fillMaxWidth().heightIn(min = 84.dp).clip(RoundedCornerShape(16.dp))
+                    .background(if (on && r.readNow()) Color(Look.GREEN) else Color(Look.SLATE))
+                    .tapOnce { scope.launch { app.ride.toggleApp(r.key) } }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(r.describe(), fontSize = 16.sp, color = Color(0xFFE5E7EB), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(if (on) "ON" else "OFF", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        }
+    }
+
+    // ---- pieces ----------------------------------------------------------------------------
+
+    @Composable
+    private fun Message(title: String, text: String) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(text, fontSize = 18.sp, color = Color.Gray)
+        }
+    }
+
+    /** A Home Assistant button: icon, name and state on its state's colour. */
+    @Composable
+    private fun Tile(label: String, state: String, icon: Int, colour: Color, onClick: () -> Unit) {
+        Column(Modifier.fillMaxWidth().aspectRatio(1.1f).clip(RoundedCornerShape(18.dp)).background(colour)
+            .tapOnce(onClick).padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(painterResource(icon), null, Modifier.size(48.dp), tint = Color.White)
+            Spacer(Modifier.size(6.dp))
+            Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(state, fontSize = 16.sp, color = Color(0xFFE5E7EB), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    /** A big coloured button: icon and one word, centred. */
+    @Composable
+    private fun BigButton(
+        label: String, icon: Int, colour: Color, modifier: Modifier,
+        fontSize: TextUnit = 34.sp, iconSize: Dp = 48.dp, horizontal: Boolean = false, onClick: () -> Unit,
+    ) {
+        // The label shrinks to fit (down to 12 sp) rather than being cut off.
+        val text: @Composable (Modifier) -> Unit = { m ->
+            BasicText(label, m, style = TextStyle(color = Color.White, fontSize = fontSize, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center), maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = fontSize))
+        }
+        Box(modifier.clip(RoundedCornerShape(20.dp)).background(colour).tapOnce(onClick).padding(8.dp), contentAlignment = Alignment.Center) {
+            if (horizontal) Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(icon), null, Modifier.size(iconSize), tint = Color.White)
+                Spacer(Modifier.size(10.dp))
+                text(Modifier.weight(1f, fill = false))
+            } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(painterResource(icon), null, Modifier.size(iconSize), tint = Color.White)
+                Spacer(Modifier.size(4.dp))
+                text(Modifier)
+            }
+        }
+    }
+
+    /** A tap with a buzz, ignoring a second tap in quick succession (gloves bounce). */
+    @Composable
+    private fun Modifier.tapOnce(onClick: () -> Unit): Modifier {
+        val haptic = LocalHapticFeedback.current
+        return clickable {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastTap < DEBOUNCE_MS) return@clickable
+            lastTap = now
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onClick()
+        }
+    }
+
+    private var lastTap = 0L
+
+    companion object {
+        const val EXTRA_STOP = "stop"
+        private const val DEBOUNCE_MS = 700L
+    }
+}

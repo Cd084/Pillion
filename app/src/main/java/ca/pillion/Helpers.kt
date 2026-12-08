@@ -165,9 +165,15 @@ class Notifier(private val context: Context) {
     private val nm = NotificationManagerCompat.from(context)
 
     init {
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+        val m = context.getSystemService(NotificationManager::class.java)
+        m.createNotificationChannel(
             NotificationChannel(CHANNEL, "Messages while riding", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null) // we speak instead
+            })
+        m.createNotificationChannel(NotificationChannel(RIDING_CHANNEL, "Riding", NotificationManager.IMPORTANCE_LOW))
+        m.createNotificationChannel(
+            NotificationChannel(POPUP_CHANNEL, "Riding screen pop-up", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
             })
     }
 
@@ -191,7 +197,66 @@ class Notifier(private val context: Context) {
         nm.notify(c.id, 1, n)
     }
 
+    private fun rideIntent(stop: Boolean = false, code: Int = 0) = android.app.PendingIntent.getActivity(
+        context, code, Intent(context, ca.pillion.ride.RideActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(ca.pillion.ride.RideActivity.EXTRA_STOP, stop),
+        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** While riding with the phone: a quiet "Riding" notification that opens the screen. */
+    @SuppressLint("MissingPermission")
+    fun riding(on: Boolean) {
+        if (!on) { nm.cancel(RIDING_ID); return }
+        if (!allowed()) return
+        nm.notify(RIDING_ID, NotificationCompat.Builder(context, RIDING_CHANNEL)
+            .setSmallIcon(R.drawable.ic_chat)
+            .setContentTitle("Pillion: riding")
+            .setContentText("Tap for the riding screen")
+            .setOngoing(true)
+            .setContentIntent(rideIntent())
+            .addAction(0, "Stop riding", rideIntent(stop = true, code = 1))
+            .build())
+    }
+
+    /** A message came in while the riding screen is hidden: bring it up
+     *  (over the lock screen too), or at least show a heads-up to tap. */
+    @SuppressLint("MissingPermission")
+    fun popUp(c: Conversation) {
+        // With "Display over other apps" Android lets Pillion come to the front
+        // itself, even over maps. Without it, a locked phone still shows the
+        // full-screen alert below; an unlocked one shows a banner to tap.
+        if (android.provider.Settings.canDrawOverlays(context)) {
+            runCatching {
+                context.startActivity(Intent(context, ca.pillion.ride.RideActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }.onFailure { android.util.Log.w("Pillion", "couldn't bring the riding screen up", it) }
+        }
+        if (!allowed()) return
+        nm.notify(POPUP_ID, NotificationCompat.Builder(context, POPUP_CHANNEL)
+            .setSmallIcon(R.drawable.ic_chat)
+            .setContentTitle("${c.from} · ${c.app}")
+            .setContentText("Tap to answer")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setTimeoutAfter(60_000)
+            .setContentIntent(rideIntent(code = 2))
+            .setFullScreenIntent(rideIntent(code = 3), true)
+            .build())
+    }
+
+    fun clearPopUp() = nm.cancel(POPUP_ID)
+
+    private fun allowed() =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     fun cancel(id: String) = nm.cancel(id, 1)
 
-    companion object { const val CHANNEL = "riding" }
+    companion object {
+        const val CHANNEL = "riding"
+        const val RIDING_CHANNEL = "riding_on"
+        const val POPUP_CHANNEL = "riding_popup"
+        const val RIDING_ID = 7001
+        const val POPUP_ID = 7002
+    }
 }

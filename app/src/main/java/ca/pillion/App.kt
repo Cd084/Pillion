@@ -11,6 +11,7 @@ import ca.pillion.data.Server
 import ca.pillion.data.Settings
 import ca.pillion.messages.Conversation
 import ca.pillion.messages.Inbox
+import ca.pillion.ride.Ride
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
@@ -31,12 +32,17 @@ class App : Application() {
     lateinit var speaker: Speaker
     lateinit var location: LocationTracker
     lateinit var notifier: Notifier
+    lateinit var ride: Ride
 
     private val _carConnected = MutableStateFlow(false)
     val carConnected: StateFlow<Boolean> = _carConnected
 
-    /** Handle messages only on the road (or always, when testing). */
-    val active: Boolean get() = _carConnected.value || settings.alwaysOn
+    private val _phoneRide = MutableStateFlow(false)
+    /** Riding with the phone's riding screen (Start riding / Stop). */
+    val phoneRide: StateFlow<Boolean> = _phoneRide
+
+    /** Handle messages only on the road: Android Auto, the phone's riding screen, or testing. */
+    val active: Boolean get() = _carConnected.value || _phoneRide.value || settings.alwaysOn
 
     override fun onCreate() {
         super.onCreate()
@@ -49,6 +55,9 @@ class App : Application() {
         location = LocationTracker(this)
         notifier = Notifier(this)
         inbox = Inbox(this, scope)
+        ride = Ride(this, scope)
+        _phoneRide.value = settings.phoneRide
+        if (_phoneRide.value) notifier.riding(true)
 
         CarConnection(this).type.observeForever { type -> setCar(type == CarConnection.CONNECTION_TYPE_PROJECTION) }
         // Android Auto only tells the car apps it accepts when it connects, and
@@ -77,11 +86,24 @@ class App : Application() {
         return _carConnected.value
     }
 
+    /** Start or stop riding with the phone's riding screen. */
+    fun setPhoneRide(on: Boolean) {
+        settings.phoneRide = on
+        _phoneRide.value = on
+        notifier.riding(on)
+        if (!on) ride.stop()
+        updateRiding()
+    }
+
+    /** True while the riding screen is on show (it says so). */
+    @Volatile var rideScreenShowing = false
+
     private var heartbeat: Job? = null
 
     fun updateRiding() {
         server.mode = when {
             _carConnected.value -> "car"
+            _phoneRide.value -> "phone"
             settings.alwaysOn -> "testing"
             else -> "idle"
         }

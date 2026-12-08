@@ -408,7 +408,7 @@ function ago(s) {
   if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago";
   if (s < 172800) return Math.round(s / 3600) + " h ago"; return Math.round(s / 86400) + " days ago";
 }
-const modeText = {car: "in the car", testing: "testing at home", idle: "Android Auto off"};
+const modeText = {car: "in the car", phone: "riding (phone screen)", testing: "testing at home", idle: "not riding"};
 function renderDevices() {
   $("devices").innerHTML = devices.map(d => `
     <div class="dev"><span class="dot ${d.online ? "on" : ""}"></span>
