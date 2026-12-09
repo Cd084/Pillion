@@ -1,34 +1,73 @@
 # Pillion
 
-**Answer messages and run your smart home from an Android Auto screen, without
-a microphone.** Pillion was built for motorcycles with Android Auto displays,
-where riders wear earbuds but have no mic and can't type. It works just as well
-in a car.
+**Answer messages and run your smart home without a microphone or a keyboard.**
+Pillion was built for motorcycles, where riders wear earbuds but have no mic
+and can't type. It works on an Android Auto screen, or on the phone itself
+mounted on the handlebars (motorbike or bicycle). It works just as well in a
+car.
 
-When a message arrives, Pillion tells you who it's from. Tap **Read it** to hear
-it. An AI then suggests a few replies that fit what you're doing: where you are,
-whether you're heading home, your ETA, and what's in your calendar. Tap one and
-confirm with a big **YES**, and the reply is sent through the app the message
-came from.
+Everything is a **YES / NO** question, spoken in your earbuds and shown as big
+buttons. An AI writes the replies to fit what you're doing: where you are,
+whether you're heading home, your ETA, your calendar, who the person is, and how
+you usually write to them. Nothing is sent until you say YES, and it goes out
+through the app the message came from.
 
 ```
-"New WhatsApp message from Sarah."                         [ Read it ]  [ Reply ]
-"Sarah says: when will you be home?"
-"Option 1: On my way, home around 5:45.
- Option 2: Just leaving the dentist, home in about 30 min.
- Option 3, a question: Are you stopping for groceries first?"
-                                                       [1] [2] [3] → [ YES ] [ NO ]
+"New message from Sarah on WhatsApp. Would you like to listen to it?"   YES
+"Sarah says: when will you be home? I have 2 replies. Hear them?"       YES
+"Reply one: On my way, home about 5:45 x. Send it?"                     NO
+"Reply two: Stopping for fuel, home by 6. Send it?"                     NO
+"Was either close?"                                                     YES
+"Was the first one closer?"                                             YES
+"Should I say when you'll be there?"                                    YES
+"Reply one: Leaving now, home about 5:50 x. Send it?"                   YES
+"Sent."
 ```
 
 ## Screenshots
 
-Each rider sets up their own people, apps, calendars, AI and Home Assistant on
-their settings page. The admin manages riders and the server.
+### On the phone
 
-| People (with addresses and blocking) | Apps and quiet hours |
+No Android Auto screen? Tap **Start riding** and the phone becomes the riding
+screen. When a message arrives it comes up by itself, over maps or the lock
+screen. The buttons are huge, one word each, and every tap buzzes.
+
+| A new message | The message, read aloud | A reply to send | Done, plus Home buttons |
+|---|---|---|---|
+| ![Listen to it?](docs/screenshots/phone-listen.png) | ![Hear the replies?](docs/screenshots/phone-replies.png) | ![Send reply 1?](docs/screenshots/phone-send.png) | ![Home buttons](docs/screenshots/phone-home.png) |
+
+Mounted sideways, the question sits beside the buttons:
+
+![Landscape](docs/screenshots/phone-landscape.png)
+
+### In the car (Android Auto)
+
+The same questions, as big coloured tiles. Home Assistant buttons sit under
+every question, so they're always one tap away.
+
+| A new message | The message, read aloud |
 |---|---|
-| ![People](docs/screenshots/rider-people.png) | ![Apps](docs/screenshots/rider-apps.png) |
-| **Home Assistant buttons for the car screen** | **Admin: riders, permissions and phones** |
+| ![Listen to it?](docs/screenshots/car-listen.png) | ![Hear the replies?](docs/screenshots/car-replies.png) |
+| **A reply to send** | **Sent: back to Home** |
+| ![Send reply 1?](docs/screenshots/car-send.png) | ![Home after sending](docs/screenshots/car-sent.png) |
+| **Home tab** | **Apps tab** |
+| ![Home](docs/screenshots/car-home.png) | ![Apps](docs/screenshots/car-apps.png) |
+
+Tapping an app asks before it changes anything:
+
+![Turn Sim Chat off?](docs/screenshots/car-app-question.png)
+
+### Settings
+
+Each rider sets up their own profile, people, apps, calendars, AI and Home
+Assistant on their settings page. The admin manages riders and the server.
+
+| About you | People: who they are and how you write to them |
+|---|---|
+| ![You](docs/screenshots/rider-you.png) | ![People](docs/screenshots/rider-people.png) |
+| **Learning from your replies** | **Apps and quiet hours** |
+| ![Learning](docs/screenshots/rider-learning.png) | ![Apps](docs/screenshots/rider-apps.png) |
+| **Home Assistant buttons** | **Admin: riders, permissions and phones** |
 | ![Home Assistant](docs/screenshots/rider-home-assistant.png) | ![Admin](docs/screenshots/admin-riders.png) |
 
 The screenshots show made-up riders.
@@ -37,24 +76,41 @@ The screenshots show made-up riders.
 
 - **Reads incoming messages** from WhatsApp, Google/Samsung Messages and Slack.
   Teams, Signal, Telegram, Messenger and Discord are listed but not yet tested.
-- **Announces before reading.** You hear "New message from Sarah" and decide
-  whether to listen. Long messages offer a **summary** first.
+- **Announces before reading.** You hear "New message from Sarah on WhatsApp.
+  Would you like to listen to it?" and answer YES or NO. Long messages offer a
+  **summary** first.
+- **Two screens, same questions:** Android Auto (as a media app with big
+  coloured tiles), or the phone's own riding screen for riders without Android
+  Auto. The riding screen pops up over other apps and the lock screen when a
+  message arrives, and works in portrait and landscape.
 - **Suggests replies** using the chat history and what it knows about the ride:
   - whether you're moving and which way you're heading
   - your time by road to home or to an appointment
+  - the route in **Google Maps or Waze**, if you've set one: time left and ETA.
+    Maps apps don't share the destination, so Pillion guesses it from places it
+    knows (home, people's addresses, calendar places) whose road time matches.
   - your Home Assistant zones
   - your calendar ("on my way to the dentist")
-  - your notes about the person, including where they live ("on my way to you")
+  - who the person is (partner, family, friend, work colleague...), the tone you
+    use with them, and where they live ("on my way to you")
+  - about you: your work, your usual week, emoji, how you sign off, words you
+    never use
 
-  Some suggestions are questions back to you ("Are you heading to Sarah's
-  first?"). Your answer gives better replies.
+  If you say NO to the replies, it asks whether either was close and a yes/no
+  question or two ("Should I say when you'll be there?"), then writes new ones.
+- **Learns from you.** Every reply you send, and every one you turn down, is
+  remembered. Your past replies to that person (and to similar messages) go to
+  the AI with each new message, and the AI keeps short notes on how you write to
+  each person. Your settings page shows how often the first reply was the one
+  you sent.
 - **Sends replies** through the messaging app's own notification reply, the same
-  way a smartwatch does. Nothing is sent without your tap and a YES.
-- **Home Assistant buttons** on the car screen: garage door, lights, scripts,
-  scenes. Each tap does the sensible thing, such as opening the garage if it's
-  closed. A button can be set to ask YES/NO first.
+  way a smartwatch does. Nothing is sent without a YES.
+- **Home Assistant buttons**: garage door, lights, scripts, scenes. Each tap
+  does the sensible thing, such as opening the garage if it's closed. A button
+  can be set to ask YES/NO first.
 - **Per-app rules:** turn an app off, or limit it to hours such as Teams only
-  Monday to Friday, 8 to 5. There's a quick on/off switch in the car.
+  Monday to Friday, 8 to 5. There's a quick on/off switch in the car, which
+  asks YES/NO before it changes anything.
 - **Blocked people:** their messages are never read, never answered and never
   leave the phone.
 - **Voices:** pick any text-to-speech voice installed on the phone, and its speed.
@@ -62,20 +118,21 @@ The screenshots show made-up riders.
 ## How it fits together
 
 ```
- Android Auto screen ─── Pillion app (phone) ─── HTTPS ─── Pillion server ─── AI (Ollama, Claude, OpenAI, ...)
-   big buttons            reads notifications                 settings            Home Assistant (per rider)
-                          speaks via earbuds                   history             calendars, maps, routes
-                          GPS, calendars
+ Android Auto screen ─┐
+   big YES/NO tiles   ├─ Pillion app (phone) ─── HTTPS ─── Pillion server ─── AI (Ollama, Claude, OpenAI, ...)
+ or the phone's own  ─┘   reads notifications                settings            Home Assistant (per rider)
+   riding screen          speaks via earbuds                 history, learning   calendars, maps, routes
+                          GPS, calendars, maps route
 ```
 
 - **The phone app** (`app/`, Kotlin): reads message notifications, speaks
-  through your earbuds, and shows the Android Auto screens (as a media app:
-  big YES / NO tiles).
-  It sends a message's text, your GPS fix and upcoming calendar events to the
-  server only when a message arrives.
-- **The server** (`server/`, Python/FastAPI, Docker): holds the settings and
-  chat history, works out the ride context, asks the AI, and talks to Home
-  Assistant. One server serves many riders, wherever they live.
+  through your earbuds, and shows the YES / NO questions on the Android Auto
+  screen (as a media app) or on its own riding screen. One engine drives both.
+  It sends a message's text, your GPS fix, any maps route and upcoming calendar
+  events to the server only when a message arrives.
+- **The server** (`server/`, Python/FastAPI, Docker): holds the settings, chat
+  history and what it has learned, works out the ride context, asks the AI, and
+  talks to Home Assistant. One server serves many riders, wherever they live.
 
 ## Riders and pages
 
@@ -89,8 +146,14 @@ Pillion is multi-rider. The person running the server is the admin.
   - Per rider, choose whether they may use the system AI and whether they may
     use home-network addresses.
 - **Rider page** (`/rider`): each rider's own settings, reachable from anywhere.
-  - Name, time zone, reply language and style
-  - **People**: notes, address, blocked
+  - **You**: name, time zone, reply language, about you, work, usual week, how
+    you write, emoji, sign-off, words never to use
+  - **People**: who they are (partner, family, friend, work...), how you write
+    to them, notes, address, blocked. People who've messaged you but aren't
+    listed yet can be added with one tap.
+  - **Learning**: how often the first reply offered was the one you sent, the
+    notes the AI keeps on how you write (each can be forgotten), and a download
+    of your training data
   - **Apps** and their hours
   - **Calendars**
   - **AI**: the system's, or their own Ollama, Claude, GitHub Models, OpenAI,
@@ -116,6 +179,27 @@ Pillion is multi-rider. The person running the server is the admin.
 Each rider or the admin picks one connection to use first and one to fall back
 on. A guard drops replies that invent times when there's no real route time or
 calendar time to back them up.
+
+### Learning and training data
+
+Pillion learns in the prompt, so it works with any AI and gets better from the
+first ride:
+
+- **Every message is a round:** the replies offered, the ones you turned down,
+  the one you said was close, your answers to its questions, and what you sent.
+  The server works this out from the calls the phone already makes.
+- **Examples:** your last few sent replies to the same person, and to similar
+  messages from others, go to the AI with each new message.
+- **Style notes:** after 3 sent replies to a person (then every 5), the AI
+  writes short notes on how you write to them, and to everyone overall.
+
+The same rounds can be exported as JSONL for fine-tuning a model later: from
+the rider page (**Download training data**), or for every rider from the admin
+page's `/admin/export`. Each line is either
+`{"type": "sft", "messages": [system, user, assistant]}` (the prompt the model
+saw and the reply you sent) or
+`{"type": "pair", "prompt": [...], "chosen": ..., "rejected": ...}` (what you
+sent against a reply you turned down, for preference training such as DPO).
 
 ## Running the server
 
@@ -191,6 +275,11 @@ keep the admin page off the internet.
   messages are never sent anywhere.
 - Calendar events go to the server only with a message. Events marked private
   reach the AI only as "Private appointment".
+- The server keeps each rider's rounds (the replies offered, turned down and
+  sent) to learn from. Riders can see what it learned, forget a person's notes,
+  or forget everything from their settings page. Removing a rider removes it all.
+- The maps route sent with a message is only time, distance and ETA; the maps
+  app doesn't share the destination.
 - Event, home and contact addresses are turned into map points with
   OpenStreetMap (the address is sent to openstreetmap.org) or Google, or this
   can be switched off.
@@ -213,6 +302,18 @@ attached to each [release](../../releases).
    the time").
 4. Optional: in Android Auto's settings, turn off its own message notifications
    so you don't get two alerts for each message.
+
+**Without Android Auto** (phone on the handlebars): skip step 2 and tap
+**Start riding**. Then, on the same screen:
+
+- turn on **Bring the riding screen up over other apps** ("Display over other
+  apps"), so it can come up over Google Maps or Waze;
+- on Android 14 and later, also turn on **Bring the riding screen up on a
+  locked phone**.
+
+The phone's own screen timeout can stay as it is; the riding screen keeps the
+screen on while it's showing. **Stop riding** is on the screen and in the
+"Riding" notification.
 
 To test at home, turn on "Work without Android Auto" and use "Try a pretend
 message".
@@ -246,12 +347,12 @@ its app list.
 
 ## Roadmap
 
-- Contact profiles learned from the chat history: relationship, tone and usual
-  topics, summarised per person.
+- Fine-tune a model on the exported training data once there's enough of it,
+  and load it into Ollama.
 - Test Teams, Signal, Telegram, Messenger and Discord. Adding an app is one line
   in `APP_CATALOG` in `server/pillion/config.py`, with no app update.
+- Test Waze's navigation notification (Google Maps is tested).
 - Per-rider usage limits for the system AI.
-- Screenshots of the car screens.
 
 ## Licence
 

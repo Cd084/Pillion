@@ -97,7 +97,7 @@ class PillionMediaService : MediaLibraryService() {
             }
         }
         scope.launch { ride.guardEnded.collect { ride.buttons.value.forEach { b -> session.notifyChildrenChanged(HA_ASK + b.id, 2, null) } } }
-        scope.launch { app.rules.rules.collect { changed(APPS, it.size) } }
+        scope.launch { app.rules.rules.collect { r -> changed(APPS, r.size); r.forEach { session.notifyChildrenChanged(APP_ASK + it.key, 2, null) } } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
@@ -140,10 +140,26 @@ class PillionMediaService : MediaLibraryService() {
                     )
                 }
             }
+            // Each app opens a YES / NO page rather than switching on the spot:
+            // Android Auto may load the pages behind list rows without a tap
+            // (on connecting it once switched every app), and loading the
+            // question page changes nothing.
             parentId == APPS -> app.rules.rules.value.sortedByDescending { it.on }.map { r ->
-                tap(APP + r.key, "${r.name}: ${if (r.on) "on" else "off"}",
-                    tile(R.drawable.ic_chat, if (r.on && r.readNow()) GREEN else SLATE),
-                    sub = "${r.describe()} · tap to turn ${if (r.on) "off" else "on"}")
+                folder(APP_ASK + r.key, "${r.name}: ${if (r.on) "on" else "off"}",
+                    "${r.describe()} · tap to turn ${if (r.on) "off" else "on"}",
+                    tile(R.drawable.ic_chat, if (r.on && r.readNow()) GREEN else SLATE), childStyle = GRID)
+            }
+            parentId.startsWith(APP_ASK) -> {
+                val r = app.rules.rules.value.firstOrNull { it.key == parentId.removePrefix(APP_ASK) }
+                if (r == null) listOf(stale()) else {
+                    val turn = if (r.on) "off" else "on"
+                    val group = "Turn ${r.name} $turn?"
+                    listOf(
+                        tap(APP + r.key, "YES, turn $turn", tile(R.drawable.ic_check, GREEN), group),
+                        tap(APP_KEEP + r.key, "NO", tile(R.drawable.ic_close, RED), group,
+                            sub = "Leave it ${if (r.on) "on" else "off"}"),
+                    )
+                }
             }
             // Android Auto won't let an app go back a page, so a page opened by a
             // message tap doubles as the main screen: messages, then Home buttons.
@@ -182,7 +198,7 @@ class PillionMediaService : MediaLibraryService() {
     /** An action tile: "tap:<run>-<n>:<action>". */
     private fun tap(action: String, title: String, icon: ByteArray, group: String? = null, sub: String? = null): MediaItem =
         folder("$TAP$run-${taps.getAndIncrement()}:$action", title, sub, icon, group,
-            childStyle = if (action.startsWith(APP)) null else GRID)
+            childStyle = if (action.startsWith(APP) || action.startsWith(APP_KEEP)) null else GRID)
 
     private fun actionOf(tapId: String) = tapId.removePrefix(TAP).substringAfter(':')
 
@@ -190,15 +206,32 @@ class PillionMediaService : MediaLibraryService() {
     private fun pageAfter(tapId: String): String {
         val a = actionOf(tapId)
         return when {
-            a.startsWith(APP) -> APPS
+            a.startsWith(APP) || a.startsWith(APP_KEEP) -> APPS
             listOf(HA, HA_YES, HA_NO).any { a.startsWith(it) } -> HOME
             else -> MESSAGES
         }
     }
 
+    /** When each tap page was last asked for (elapsed ms). */
+    private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Android Auto sometimes loads the pages of every tile in a list at once
+     *  (on connecting, it fetched every Apps row and switched them all). A
+     *  person taps one tile at a time, so a page asked for together with other
+     *  tap pages is a prefetch, and does nothing. */
+    private suspend fun prefetched(tapId: String): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        asked[tapId] = now
+        asked.entries.removeIf { now - it.value > 10_000 }
+        kotlinx.coroutines.delay(PREFETCH_WINDOW_MS)
+        return asked.any { (id, t) -> id != tapId && kotlin.math.abs(t - now) < PREFETCH_WINDOW_MS }
+    }
+
     /** Do a tap's action, the first time its page is asked for. */
     private suspend fun tapped(tapId: String) {
         if (!tapId.startsWith("$TAP$run-")) return // from before a restart
+        if (tapId in acted) return
+        if (prefetched(tapId)) { Log.i(TAG, "ignored prefetch of ${actionOf(tapId)}"); return }
         if (!acted.add(tapId)) return
         tapPages.addLast(tapId)
         if (tapPages.size > 10) tapPages.removeFirst()
@@ -245,7 +278,7 @@ class PillionMediaService : MediaLibraryService() {
     }
 
     private fun isFolder(id: String) = id in setOf(ROOT, MESSAGES, HOME, APPS) ||
-        listOf(CONV, HA_ASK, TAP).any { id.startsWith(it) }
+        listOf(CONV, HA_ASK, APP_ASK, TAP).any { id.startsWith(it) }
 
     private fun stale() = tap(NOTHING, "This has changed", tile(R.drawable.ic_repeat, SLATE), sub = "Go back for the latest")
 
@@ -266,6 +299,7 @@ class PillionMediaService : MediaLibraryService() {
             HA_YES -> rest.split(":", limit = 2).let { (bid, service) -> ride.pressIf(bid, service) }
             HA_NO -> ride.leave(rest)
             APP -> ride.toggleApp(rest)
+            APP_KEEP -> {} // left as it is
             else -> ride.again()
         }
     }
@@ -357,6 +391,8 @@ class PillionMediaService : MediaLibraryService() {
         const val MESSAGES = "messages"
         const val HOME = "home"
         const val APPS = "apps"
+        /** Tap pages asked for within this of each other are a prefetch, not taps. */
+        const val PREFETCH_WINDOW_MS = 500L
         const val NOTHING = "nothing:"
         const val CONV = "conv:"
         const val TAP = "tap:"         // tap:<run>-<n>:<action>, an action tile (see tap())
@@ -369,6 +405,8 @@ class PillionMediaService : MediaLibraryService() {
         const val HA_YES = "hay:"
         const val HA_NO = "han:"
         const val APP = "app:"
+        const val APP_ASK = "appq:"    // appq:<key>, the "Turn WhatsApp off?" page
+        const val APP_KEEP = "appk:"   // NO on that page: leave it as it is
 
         /** YES / NO from a controller (the PC test rig's head unit, steering-wheel apps). */
         val CMD_YES = SessionCommand("ca.pillion.YES", Bundle.EMPTY)
