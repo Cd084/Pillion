@@ -52,11 +52,11 @@ if ($Device -like "emulator-*") { $pc = "10.0.2.2" } else {
 }
 
 # 2. APKs.
-$pillionApk = "$root\app\build\outputs\apk\debug\app-debug.apk"
+$pillionApk = "$root\app\build\outputs\apk\github\debug\app-github-debug.apk"
 $simApk = "$root\sim\simchat\build\outputs\apk\debug\simchat-debug.apk"
 if ($Build -or -not (Test-Path $pillionApk) -or -not (Test-Path $simApk)) {
     Say "Building Pillion (debug) and Sim Chat"
-    Push-Location $root; & .\gradlew.bat :app:assembleDebug :simchat:assembleDebug -q; Pop-Location
+    Push-Location $root; & .\gradlew.bat :app:assembleGithubDebug :simchat:assembleDebug -q; Pop-Location
     if ($LASTEXITCODE) { throw "build failed" }
 }
 

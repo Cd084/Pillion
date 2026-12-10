@@ -21,8 +21,8 @@ android {
         applicationId = "ca.pillion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.11.1"
+        versionCode = 14
+        versionName = "0.12.0"
     }
 
     signingConfigs {
@@ -34,6 +34,15 @@ android {
                 keyPassword = keyProps.getProperty("keyPassword")
             }
         }
+    }
+
+    // github: the APK on GitHub releases (Android Auto as a media app).
+    // play: Google Play (real Android Auto screens). Same app id, same key,
+    // so either can replace the other.
+    flavorDimensions += "store"
+    productFlavors {
+        create("github") { dimension = "store" }
+        create("play") { dimension = "store" }
     }
 
     buildTypes {
@@ -84,8 +93,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // The car screens as a media app (Android Auto still shows sideloaded media apps).
-    implementation("androidx.media3:media3-session:1.11.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
+    "githubImplementation"("androidx.media3:media3-session:1.11.1")
+    "githubImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
 
     // Buddy groups: draw a group's join QR code, and scan one (Google's scanner:
     // no camera permission, the scanning screen is Play services').

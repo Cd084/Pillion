@@ -4,14 +4,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.os.Bundle
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -499,20 +496,8 @@ class PillionMediaService : MediaLibraryService() {
             return MediaItem.Builder().setMediaId(id).setMediaMetadata(meta.build()).build()
         }
 
-        fun drawTile(context: Context, res: Int, colour: Int): ByteArray {
-            val size = 256
-            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), 56f, 56f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colour })
-            ContextCompat.getDrawable(context, res)?.mutate()?.let { d ->
-                d.setTint(Color.WHITE)
-                val pad = 60
-                d.setBounds(pad, pad, size - pad, size - pad)
-                d.draw(canvas)
-            }
-            return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-        }
+        fun drawTile(context: Context, res: Int, colour: Int): ByteArray =
+            ByteArrayOutputStream().also { Look.tile(context, res, colour).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 }
 

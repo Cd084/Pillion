@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The GitHub (sideloaded) build: Android Auto as a media app, because
+     Android Auto hides Car App Library apps that weren't installed from Play. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The car screens are a media library service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+    <application>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <!-- The Android Auto side, as a media app: Messages, Home, Apps and
+             Group tabs. (Android Auto 17+ hides sideloaded Car App Library apps
+             but still shows sideloaded media apps.) -->
+        <service
+            android:name=".car.PillionMediaService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

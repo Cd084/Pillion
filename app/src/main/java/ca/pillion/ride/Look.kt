@@ -1,5 +1,11 @@
 package ca.pillion.ride
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.core.content.ContextCompat
 import ca.pillion.R
 import ca.pillion.data.HaButton
 
@@ -26,5 +32,21 @@ object Look {
         "opening", "closing", "locking", "unlocking" -> BLUE
         "unavailable", "unknown" -> DARK
         else -> SLATE
+    }
+
+    /** A big square icon for the car: a white symbol on a coloured rounded square
+     *  (no square when [colour] is transparent). */
+    fun tile(context: Context, res: Int, colour: Int, size: Int = 256): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val r = size * 0.22f
+        canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colour })
+        ContextCompat.getDrawable(context, res)?.mutate()?.let { d ->
+            d.setTint(Color.WHITE)
+            val pad = (size * 0.234f).toInt()
+            d.setBounds(pad, pad, size - pad, size - pad)
+            d.draw(canvas)
+        }
+        return bmp
     }
 }

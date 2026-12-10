@@ -13,9 +13,6 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- "Display over other apps": lets the riding screen come up over maps. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- The car screens are a media library service. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <!-- Find the TTS engine on Android 11+ package visibility rules. -->
     <queries>
@@ -35,9 +32,6 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="true">
 
-        <meta-data
-            android:name="com.google.android.gms.car.application"
-            android:resource="@xml/automotive_app_desc" />
 
         <activity
             android:name=".MainActivity"
@@ -80,18 +74,6 @@
             android:excludeFromRecents="false"
             android:theme="@style/Theme.Pillion" />
 
-        <!-- The Android Auto side, as a media app: Messages, Home and Apps tabs.
-             (Android Auto 17+ hides sideloaded Car App Library apps but still
-             shows sideloaded media apps.) -->
-        <service
-            android:name=".car.PillionMediaService"
-            android:exported="true"
-            android:foregroundServiceType="mediaPlayback">
-            <intent-filter>
-                <action android:name="androidx.media3.session.MediaLibraryService" />
-                <action android:name="android.media.browse.MediaBrowserService" />
-            </intent-filter>
-        </service>
 
         <!-- Reads incoming WhatsApp / Messages / Slack notifications and
              replies through them. Turned on by the user in system settings. -->

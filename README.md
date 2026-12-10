@@ -90,8 +90,8 @@ The screenshots show made-up people.
   on the road. The AI sees what was said in between, not just the newest message, so
   its replies don't drag up old questions. If you read a chat on the phone
   itself, Pillion notes that you may have replied there.
-- **Two screens, same questions:** Android Auto (as a media app with big
-  coloured tiles), or the phone's own road screen for when there's no Android
+- **Two screens, same questions:** Android Auto (Messages, Home, Apps and
+  Group tabs), or the phone's own road screen for when there's no Android
   Auto. The road screen pops up over other apps and the lock screen when a
   message arrives, and works in portrait and landscape.
 - **Suggests replies** using the chat history and what it knows about the trip:
@@ -152,7 +152,10 @@ The screenshots show made-up people.
 
 - **The phone app** (`app/`, Kotlin): reads message notifications, speaks
   through your earbuds, and shows the YES / NO questions on the Android Auto
-  screen (as a media app) or on its own road screen. One engine drives both.
+  screen or on its own road screen. One engine drives both. The Google Play
+  build draws real Android Auto screens (Car App Library); the GitHub APK shows
+  them as a media app, because Android Auto hides sideloaded Car App Library
+  apps.
   It sends a message's text, your GPS fix, any maps route and upcoming calendar
   events to the server only when a message arrives.
 - **The server** (`server/`, Python/FastAPI, Docker): holds the settings, chat
@@ -294,6 +297,8 @@ keep the admin page off the internet.
 
 ## Privacy
 
+The app's privacy policy is in [PRIVACY.md](PRIVACY.md).
+
 - Message text goes to the AI you choose. To keep everything at home, use
   Ollama.
 - Blocked people and switched-off apps are filtered on the phone, so their
@@ -321,13 +326,21 @@ keep the admin page off the internet.
 
 ## Installing the app
 
-Pillion isn't on the Play Store, so it has to be sideloaded. Signed APKs are
-attached to each [release](../../releases).
+There are two ways to get it. Both are signed with the same key, so either one
+can replace the other without losing your settings or history.
 
-1. Install the APK.
-2. In the Android Auto app settings, tap **Version** 10 times to unlock
-   developer settings. Then go to ⋮ → Developer settings and turn on **Unknown
-   sources**.
+- **Google Play (invite only, for now):** Pillion is in Google Play internal
+  testing. Ask the developer to add your Google account as a tester, open the
+  invite link, then install it from Play. This build has real Android Auto
+  screens and needs no developer settings in Android Auto.
+- **APK from GitHub:** signed APKs are attached to each
+  [release](../../releases). Android Auto shows this build as a media app, and
+  only after step 2 below.
+
+1. Install Pillion from Play, or install the APK.
+2. APK only: in the Android Auto app settings, tap **Version** 10 times to
+   unlock developer settings. Then go to ⋮ → Developer settings and turn on
+   **Unknown sources**.
 3. Open Pillion and enter:
    - the server address
    - your phone key
@@ -358,24 +371,33 @@ message".
 Android Auto only lists sideloaded apps when it's been told to, and it caches
 its app list.
 
-1. Check that **Unknown sources** is still on in Android Auto's developer
-   settings. Android Auto updates sometimes turn it off.
+1. APK only: check that **Unknown sources** is still on in Android Auto's
+   developer settings. Android Auto updates sometimes turn it off.
 2. Force-stop Android Auto (Android settings → Apps → Android Auto → Force stop),
    or restart the phone, then reconnect.
 3. Look in Android Auto settings → **Customize launcher** and make sure Pillion
    is ticked.
 4. Pillion must be installed in the phone's main profile, not a work profile or
    Samsung Secure Folder.
-5. Early versions were built with the Car App Library, which Android Auto
-   17.x and later hide when sideloaded (`CAR.VALIDATOR: Package DENIED` in its
-   log). Pillion is now a media app, which Android Auto still shows with
-   Unknown sources on. Update to the latest version.
+5. Android Auto 17.x and later hide sideloaded Car App Library apps
+   (`CAR.VALIDATOR: Package DENIED` in its log). That's why the GitHub APK is a
+   media app, and why the real Android Auto screens come only from Google Play.
+   Don't install a Play-build bundle by hand; install it from Play.
 
 ## Building
 
-- **App:** `./gradlew :app:assembleRelease`. Signing comes from
-  `key.properties`, which isn't in git. Pushing a `v*` tag builds a signed APK
-  on GitHub Actions; this needs the `ANDROID_KEYSTORE_BASE64` and related
+- **App:** two builds of the same app, signed with the same key, so either
+  can replace the other:
+  - **GitHub** (`./gradlew :app:assembleGithubRelease`): the APK on GitHub
+    releases. Android Auto shows it as a media app, because Android Auto hides
+    sideloaded Car App Library apps.
+  - **Google Play** (`./gradlew :app:bundlePlayRelease`): real Android Auto
+    screens (Car App Library), which Android Auto shows for apps installed from
+    Play.
+
+  Signing comes from `key.properties`, which isn't in git. Pushing a `v*` tag
+  builds both on GitHub Actions (the APK goes on the release, the Play bundle is
+  a workflow artifact); this needs the `ANDROID_KEYSTORE_BASE64` and related
   secrets.
 - **Server:** `pip install -r server/requirements.txt`, then
   `uvicorn pillion.main:app --port 8686` from `server/`.
