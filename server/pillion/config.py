@@ -106,10 +106,11 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     },
     "timezone": "",  # blank: the phone's own time zone
     "persona": {
-        "about": "I'm riding my motorcycle and can't type. Keep replies short and natural.",
+        "about": "I'm on the road and can't type. Keep replies short and natural.",
+        "vehicle": "",   # motorcycle, scooter, bicycle, car, van, truck, bus, tractor, machine, boat, other
         "style": "Casual, friendly, short. No emojis unless the other person uses them.",
         "work": "",      # what they do, e.g. "site manager at a builder, start 7am"
-        "routine": "",   # their usual week, e.g. "ride to work Mon-Fri, gym Tue/Thu evenings"
+        "routine": "",   # their usual week, e.g. "to work Mon-Fri, gym Tue/Thu evenings"
         "emoji": "",     # "", never, match, some, lots
         "signoff": "",   # e.g. "x" with family, "Cheers" at work
         "avoid": "",     # words or topics never to use
@@ -178,13 +179,13 @@ def apply_rider_update(prof: dict, body: dict) -> dict:
           if k in body and isinstance(body[k], type(PROFILE_DEFAULTS[k]) if k != "timezone" else str)}
     new = unmask(ok, {k: prof[k] for k in RIDER_KEYS})
     merged = _merge(prof, new)
-    merged["name"] = str(merged.get("name") or "Rider")[:60]
+    merged["name"] = str(merged.get("name") or "User")[:60]
     for c in merged["persona"].get("contacts", []):
         c.setdefault("id", secrets.token_hex(4))
     return merged
 
 
-def new_profile(name: str = "Rider") -> dict:
+def new_profile(name: str = "User") -> dict:
     p = json.loads(json.dumps(PROFILE_DEFAULTS))
     p.update(id=secrets.token_hex(4), name=name, api_token=secrets.token_urlsafe(32))
     return p
@@ -211,7 +212,7 @@ def load() -> dict:
         changed = False
         if not saved.get("profiles"):
             # First start, or a config from before profiles existed.
-            first = new_profile(saved.get("persona", {}).get("name") or "Rider")
+            first = new_profile(saved.get("persona", {}).get("name") or "User")
             for k in LEGACY_PROFILE_KEYS:
                 if k in saved:
                     first[k] = saved[k] if k != "persona" else _merge(first["persona"], saved[k])

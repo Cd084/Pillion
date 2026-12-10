@@ -1,12 +1,15 @@
 # Pillion
 
 **Answer messages and run your smart home without a microphone or a keyboard.**
-Pillion was built for motorcycles, where riders wear earbuds but have no mic
-and can't type. It works on an Android Auto screen, or on the phone itself
-mounted on the handlebars (motorbike or bicycle). It works just as well in a
-car.
+For any vehicle where reading and replying to messages is hard: because of
+noise, because there's no mic or keyboard to hand, or just because your hands
+and eyes are busy. Cars, vans, trucks, tractors, boats, motorcycles and
+bicycles. Pillion started on a motorcycle, where you wear earbuds but have no
+mic and can't type.
 
-Everything is a **YES / NO** question, spoken in your earbuds and shown as big
+It works on an Android Auto screen, or on the phone itself in a mount.
+
+Everything is a **YES / NO** question, spoken through your earbuds or speakers and shown as big
 buttons. An AI writes the replies to fit what you're doing: where you are,
 whether you're heading home, your ETA, your calendar, who the person is, and how
 you usually write to them. Nothing is sent until you say YES, and it goes out
@@ -28,7 +31,7 @@ through the app the message came from.
 
 ### On the phone
 
-No Android Auto screen? Tap **Start riding** and the phone becomes the riding
+No Android Auto screen? Tap **Start road mode** and the phone becomes the road
 screen. When a message arrives it comes up by itself, over maps or the lock
 screen. The buttons are huge, one word each, and every tap buzzes.
 
@@ -59,18 +62,18 @@ Tapping an app asks before it changes anything:
 
 ### Settings
 
-Each rider sets up their own profile, people, apps, calendars, AI and Home
-Assistant on their settings page. The admin manages riders and the server.
+Each user sets up their own profile, people, apps, calendars, AI and Home
+Assistant on their settings page. The admin manages users and the server.
 
 | About you | People: who they are and how you write to them |
 |---|---|
 | ![You](docs/screenshots/rider-you.png) | ![People](docs/screenshots/rider-people.png) |
 | **Learning from your replies** | **Apps: quiet hours and how long to keep chats** |
 | ![Learning](docs/screenshots/rider-learning.png) | ![Apps](docs/screenshots/rider-apps.png) |
-| **Home Assistant buttons** | **Admin: riders, permissions and phones** |
+| **Home Assistant buttons** | **Admin: users, permissions and phones** |
 | ![Home Assistant](docs/screenshots/rider-home-assistant.png) | ![Admin](docs/screenshots/admin-riders.png) |
 
-The screenshots show made-up riders.
+The screenshots show made-up people.
 
 ## What it does
 
@@ -84,14 +87,14 @@ The screenshots show made-up riders.
   it.
 - **Remembers the whole conversation.** The phone keeps each chat for as long as
   you choose per app (1 to 72 hours, 24 by default), even when you aren't
-  riding. The AI sees what was said in between, not just the newest message, so
+  on the road. The AI sees what was said in between, not just the newest message, so
   its replies don't drag up old questions. If you read a chat on the phone
   itself, Pillion notes that you may have replied there.
 - **Two screens, same questions:** Android Auto (as a media app with big
-  coloured tiles), or the phone's own riding screen for riders without Android
-  Auto. The riding screen pops up over other apps and the lock screen when a
+  coloured tiles), or the phone's own road screen for when there's no Android
+  Auto. The road screen pops up over other apps and the lock screen when a
   message arrives, and works in portrait and landscape.
-- **Suggests replies** using the chat history and what it knows about the ride:
+- **Suggests replies** using the chat history and what it knows about the trip:
   - whether you're moving and which way you're heading
   - your time by road to home or to an appointment
   - the route in **Google Maps or Waze**, if you've set one: time left and ETA.
@@ -101,8 +104,8 @@ The screenshots show made-up riders.
   - your calendar ("on my way to the dentist")
   - who the person is (partner, family, friend, work colleague...), the tone you
     use with them, and where they live ("on my way to you")
-  - about you: your work, your usual week, emoji, how you sign off, words you
-    never use
+  - about you: what you travel in (so it says "driving" or "riding"), your work,
+    your usual week, emoji, how you sign off, words you never use
 
   If you say NO to the replies, it asks whether either was close and a yes/no
   question or two ("Should I say when you'll be there?"), then writes new ones.
@@ -128,32 +131,32 @@ The screenshots show made-up riders.
 ```
  Android Auto screen ─┐
    big YES/NO tiles   ├─ Pillion app (phone) ─── HTTPS ─── Pillion server ─── AI (Ollama, Claude, OpenAI, ...)
- or the phone's own  ─┘   reads notifications                settings            Home Assistant (per rider)
-   riding screen          speaks via earbuds                 history, learning   calendars, maps, routes
+ or the phone's own  ─┘   reads notifications                settings            Home Assistant (per user)
+   road screen            speaks via earbuds                 history, learning   calendars, maps, routes
                           GPS, calendars, maps route
 ```
 
 - **The phone app** (`app/`, Kotlin): reads message notifications, speaks
   through your earbuds, and shows the YES / NO questions on the Android Auto
-  screen (as a media app) or on its own riding screen. One engine drives both.
+  screen (as a media app) or on its own road screen. One engine drives both.
   It sends a message's text, your GPS fix, any maps route and upcoming calendar
   events to the server only when a message arrives.
 - **The server** (`server/`, Python/FastAPI, Docker): holds the settings, chat
-  history and what it has learned, works out the ride context, asks the AI, and
-  talks to Home Assistant. One server serves many riders, wherever they live.
+  history and what it has learned, works out the trip context, asks the AI, and
+  talks to Home Assistant. One server serves many users, wherever they live.
 
-## Riders and pages
+## Users and pages
 
-Pillion is multi-rider. The person running the server is the admin.
+Pillion is multi-user. The person running the server is the admin.
 
 - **Admin page** (`/`): home network only, password protected.
-  - Add riders and manage each rider's phone key.
+  - Add users and manage each user's phone key.
   - See which phones are online.
   - Set up the system's AI connections.
   - Set system defaults: routing, place lookup, the public address.
-  - Per rider, choose whether they may use the system AI and whether they may
+  - Per user, choose whether they may use the system AI and whether they may
     use home-network addresses.
-- **Rider page** (`/rider`): each rider's own settings, reachable from anywhere.
+- **Settings page** (`/rider`): each user's own settings, reachable from anywhere.
   - **You**: name, time zone, reply language, about you, work, usual week, how
     you write, emoji, sign-off, words never to use
   - **People**: who they are (partner, family, friend, work...), how you write
@@ -171,7 +174,7 @@ Pillion is multi-rider. The person running the server is the admin.
   - Their phones
   - Signing in on another device
 
-  Riders sign in without passwords: tap **Open my settings** in the phone app.
+  Users sign in without passwords: tap **Open my settings** in the phone app.
   The link signs you in once and expires after 10 minutes. On a computer, sign in
   on the phone first, then scan the QR code from "Sign in on another device".
 
@@ -184,14 +187,14 @@ Pillion is multi-rider. The person running the server is the admin.
 | **GitHub Models** | A GitHub token with `models:read`. GitHub Copilot has no public chat API; this is the closest equivalent. |
 | **OpenAI-compatible** | OpenAI, Gemini, Groq, OpenRouter, LM Studio, LiteLLM, … |
 
-Each rider or the admin picks one connection to use first and one to fall back
+Each user or the admin picks one connection to use first and one to fall back
 on. A guard drops replies that invent times when there's no real route time or
 calendar time to back them up.
 
 ### Learning and training data
 
 Pillion learns in the prompt, so it works with any AI and gets better from the
-first ride:
+first trip:
 
 - **Every message is a round:** the replies offered, the ones you turned down,
   the one you said was close, your answers to its questions, and what you sent.
@@ -202,7 +205,7 @@ first ride:
   writes short notes on how you write to them, and to everyone overall.
 
 The same rounds can be exported as JSONL for fine-tuning a model later: from
-the rider page (**Download training data**), or for every rider from the admin
+the settings page (**Download training data**), or for every user from the admin
 page's `/admin/export`. Each line is either
 `{"type": "sft", "messages": [system, user, assistant]}` (the prompt the model
 saw and the reply you sent) or
@@ -219,7 +222,7 @@ PILLION_ADMIN_PASSWORD=change-me docker compose up -d --build     # http://<host
 Settings and history live in `server/data/` (mounted at `/data`). Open
 `http://<host>:8686` on your home network to reach the admin page.
 
-The first rider is created automatically. Copy its phone key into the app.
+The first user is created automatically. Copy its phone key into the app.
 
 `server/stack.yml` is an example Portainer stack. `server/deploy_portainer.py`
 builds the image on a Portainer host and redeploys the stack, with no registry
@@ -228,7 +231,7 @@ needed. Put your Portainer address and API key file in `server/.deploy.env`
 
 ### Reaching it from the road
 
-The phone and the rider page need to reach the server from the internet. The
+The phone and the settings page need to reach the server from the internet. The
 setup below uses Cloudflare Tunnel and Access. Any HTTPS reverse proxy works, but
 keep the admin page off the internet.
 
@@ -244,34 +247,34 @@ keep the admin page off the internet.
 
    Requests without the token are stopped at Cloudflare. Enter the Client ID
    and Secret in the phone app.
-3. **The rider page:** add a second self-hosted app for
+3. **The settings page:** add a second self-hosted app for
    `pillion.example.com/rider` with a **Bypass** policy (Everyone), so browsers
-   can reach the rider page. The page has its own sign-in.
+   can reach the settings page. The page has its own sign-in.
 4. **Public address:** on the admin page, set the public address to
    `https://pillion.example.com` so sign-in links point there.
 
 ## Security
 
 - **Phones:**
-  - Each rider's phone sends its own key over HTTPS.
+  - Each user's phone sends its own key over HTTPS.
   - Ten bad keys from one IP lock that IP out for 10 minutes.
   - The app refuses plain `http://` for anything except home-network addresses.
   - Its settings are excluded from Android backups.
-- **Rider page:**
+- **Settings page:**
   - Sign-in uses a one-time link that lasts 10 minutes. The server stores only
     hashes of links and sessions.
   - The session cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, lasts 30
-    days, and the rider can sign out everywhere.
+    days, and the user can sign out everywhere.
   - Every change also needs a custom request header, which blocks cross-site
     requests.
   - Secrets (API keys, Home Assistant token, calendar links) are never sent back
     to the browser.
-  - Riders can't change their own permissions or phone key.
-- **Riders' own addresses:** a public page could otherwise be used to make the
-  server probe its own network. So addresses a rider enters (Home Assistant,
+  - Users can't change their own permissions or phone key.
+- **Users' own addresses:** a public page could otherwise be used to make the
+  server probe its own network. So addresses a user enters (Home Assistant,
   their own AI, calendar links) must resolve to public internet addresses, and
-  redirects are checked too. The admin can let trusted riders use home-network
-  addresses; the first rider, normally the admin, can by default.
+  redirects are checked too. The admin can let trusted users use home-network
+  addresses; the first user, normally the admin, can by default.
 - **Admin page:** home network only, with an optional password
   (`PILLION_ADMIN_PASSWORD`).
 
@@ -287,9 +290,9 @@ keep the admin page off the internet.
   (Apps section of the settings page; "nothing" keeps none), then deleted. Only
   the conversation being answered is sent to the server, with the request. The
   server keeps a copy only for phones older than 0.9.0, for the same time.
-- The server keeps each rider's rounds (the replies offered, turned down and
-  sent, and the conversation as the AI saw it) to learn from. Riders can see what it learned, forget a person's notes,
-  or forget everything from their settings page. Removing a rider removes it all.
+- The server keeps each user's rounds (the replies offered, turned down and
+  sent, and the conversation as the AI saw it) to learn from. Users can see what it learned, forget a person's notes,
+  or forget everything from their settings page. Removing a user removes it all.
 - The maps route sent with a message is only time, distance and ETA; the maps
   app doesn't share the destination.
 - Event, home and contact addresses are turned into map points with
@@ -316,16 +319,16 @@ attached to each [release](../../releases).
    so you don't get two alerts for each message.
 
 **Without Android Auto** (phone on the handlebars): skip step 2 and tap
-**Start riding**. Then, on the same screen:
+**Start road mode**. Then, on the same screen:
 
-- turn on **Bring the riding screen up over other apps** ("Display over other
+- turn on **Bring the road screen up over other apps** ("Display over other
   apps"), so it can come up over Google Maps or Waze;
-- on Android 14 and later, also turn on **Bring the riding screen up on a
+- on Android 14 and later, also turn on **Bring the road screen up on a
   locked phone**.
 
-The phone's own screen timeout can stay as it is; the riding screen keeps the
-screen on while it's showing. **Stop riding** is on the screen and in the
-"Riding" notification.
+The phone's own screen timeout can stay as it is; the road screen keeps the
+screen on while it's showing. **Stop road mode** is on the screen and in the
+"Road mode" notification.
 
 To test at home, turn on "Work without Android Auto" and use "Try a pretend
 message".
@@ -364,7 +367,7 @@ its app list.
 - Test Teams, Signal, Telegram, Messenger and Discord. Adding an app is one line
   in `APP_CATALOG` in `server/pillion/config.py`, with no app update.
 - Test Waze's navigation notification (Google Maps is tested).
-- Per-rider usage limits for the system AI.
+- Per-user usage limits for the system AI.
 
 Bigger ideas for later (voice answers, buddy groups with maps,
 shared routes and quick messages, any vehicle) are in

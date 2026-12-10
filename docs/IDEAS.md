@@ -60,19 +60,6 @@ Notes:
 - S.O.S. could also text an emergency contact by SMS. It must be clear that
   this does not replace calling emergency services.
 
-## Any vehicle, not just motorbikes
-
-Next build session.
-
-Pillion started for motorcycles, but it suits any vehicle where reading and
-replying is hard because of noise, hardware or just ease of use: cars, trucks,
-tractors, boats, bicycles.
-
-- Change the wording from "rider" to something that fits everyone, on the app,
-  the settings pages and in the README.
-- Add a vehicle type to "About you" so the AI can write "driving" or "riding".
-- Keep the motorcycle focus as one of the examples.
-
 ## More
 
 More ideas still to come.
@@ -80,3 +67,5 @@ More ideas still to come.
 ## Done
 
 - Full message history, kept on the phone per app (0.9.0).
+- Any vehicle, not just motorbikes: neutral wording everywhere and a vehicle
+  type in About you (0.10.0).

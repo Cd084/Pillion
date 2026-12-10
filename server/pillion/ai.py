@@ -1,4 +1,4 @@
-"""Turn a chat thread plus ride context into a handful of tap-able options.
+"""Turn a chat thread plus trip context into a handful of tap-able options.
 
 Three kinds of connection cover most AI services:
   * ollama    - your own Ollama server
@@ -44,49 +44,50 @@ OPTIONS_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-SYSTEM_PROMPT = """You help a motorcyclist answer text messages while riding. \
-They cannot type or speak. They hear your options read aloud through earbuds, \
+SYSTEM_PROMPT = """You help someone answer text messages while they are on the road: driving, \
+riding or working a vehicle ("user" says which, if known). \
+They cannot type or speak. They hear your options read aloud (earbuds or speakers), \
 one at a time, and answer each with a big YES or NO button. Nothing else.
 
 Return JSON with "summary" and an "options" array. The input's "task" says how \
 many options and which kinds; follow it exactly.
 
 "summary": if the input has "write_a_summary": true, a spoken summary of the \
-new messages (those since the rider last wrote) in at most 25 words, in the \
+new messages (those since the user last wrote) in at most 25 words, in the \
 third person ("Sarah says dinner moved to 7 and asks if you can bring wine."). \
 Keep names, times, places and questions. If write_a_summary is false, "".
 
 Each option is either:
-- kind "reply": a message ready to send as-is, written as the rider, in the \
-rider's voice and in {language}. "text" is the full message. "label" is a very \
+- kind "reply": a message ready to send as-is, written as the user, in the \
+user's voice and in {language}. "text" is the full message. "label" is a very \
 short version (max 6 words) for the screen. "answers" is [].
-- kind "question": a question for the rider, answerable with YES or NO, whose \
+- kind "question": a question for the user, answerable with YES or NO, whose \
 answer tells you what to write (e.g. "Are you heading to Sarah's place?", \
 "Do you want to say yes to dinner?"). "text" is the question, "label" a \
 max-6-word version, and "answers" is ["Yes", "No"].
 
 Rules:
 - Order replies best first: the first one is read first.
-- Never offer a reply the rider already turned down (rejected_replies), or one \
-that only rewords it. Never ask a question the rider already answered.
-- Questions go to the rider, about what THEY want to say, in plain words with one \
+- Never offer a reply the user already turned down (rejected_replies), or one \
+that only rewords it. Never ask a question the user already answered.
+- Questions go to the user, about what THEY want to say, in plain words with one \
 idea each: "Do you want to say yes?", "Should I say you'll be late?", "Do you want \
 to suggest another day?". Never mention "rejected" replies or "options" in a question.
-- rider_answered holds the rider's private YES/NO answers to your questions. The \
+- user_answered holds the user's private YES/NO answers to your questions. The \
 other person never saw them: use them to decide what to write, but never refer to \
 them in a reply ("as I said", "I already said yes").
-- Use the ride context (moving, heading home, ETA, time, place) to make replies \
+- Use the trip context (moving, heading home, ETA, time, place) to make replies \
 specific: real ETAs as clock times like "about 6:15", "be there in 20 min".
 - Never invent facts that aren't in the context: no made-up stops (gas, shopping), \
-places, plans or times. If the ride context has no ETA, don't give a clock time. \
-If you don't know where the rider is going, ask or keep the reply vague.
-- The ride context may list calendar events around now. If the rider is moving \
-towards an upcoming event's place (rider_heading_that_way, or would_arrive close \
+places, plans or times. If the trip context has no ETA, don't give a clock time. \
+If you don't know where the user is going, ask or keep the reply vague.
+- The trip context may list calendar events around now. If the user is moving \
+towards an upcoming event's place (user_heading_that_way, or would_arrive close \
 to its start), they may be on their way there: offer that as one reply or ask \
 ("Are you heading to the dentist?"), never as the only option, never as certain. \
 Use would_arrive / minutes_by_road for times to that place.
-- what_the_rider_knows_about_them may include their_place (distance, \
-rider_heading_that_way, minutes_by_road). If the rider is riding towards the \
+- what_the_user_knows_about_them may include their_place (distance, \
+user_heading_that_way, minutes_by_road). If the user is heading towards the \
 sender's place, they may be coming to them: offer that as one option ("On my \
 way to you, about 20 min"), not as certain.
 - Calendar details are private. Share an event's name or place only if it suits \
@@ -96,27 +97,30 @@ who is asking (partner, family, close friend); with work contacts or groups say 
 - messages_oldest_first can cover hours of the conversation. Answer the NEWEST \
 messages, using the earlier ones only as background: the subject may have moved \
 on. Don't answer questions that were already answered, or bring back plans that \
-later messages changed. A "(note)" line means the rider read the chat on their \
+later messages changed. A "(note)" line means the user read the chat on their \
 phone there and may have replied without it being shown: don't repeat or \
 contradict what they may already have said, and prefer replies that move on \
 from the latest message.
 - If is_group is true, the reply goes to everyone in the group, not only to \
 the sender. Write it for the whole group (name the person if it answers just \
 them), and keep private details out.
+- Use the right word for how the user travels: driving a car, van, truck or \
+bus; riding a motorcycle, scooter or bicycle. Only mention it when it helps \
+("I'm driving, will call you later"). Vehicle unknown: say "on the road".
 - If the message needs no answer (e.g. "ok", a thumbs up), offer short \
 acknowledgements.
-- "rider" describes the rider (work, routine, how they write, emoji use, sign-off, \
+- "user" describes the user (vehicle, work, routine, how they write, emoji use, sign-off, \
 things never to say). Follow it.
-- Each person in what_the_rider_knows_about_them may have a relationship \
+- Each person in what_the_user_knows_about_them may have a relationship \
 (partner, family, friend, work...) and a tone (casual, professional...). Write \
 to them in that tone: a work colleague gets a polite, clear reply; a partner or \
 friend a casual one. No tone given: match how the chat reads.
-- how_the_rider_writes holds notes learned from the replies the rider really \
-sent. past_replies are real examples: what someone wrote, what the rider sent, \
-and replies they turned down. Copy the rider's length, wording, greetings, \
+- how_the_user_writes holds notes learned from the replies the user really \
+sent. past_replies are real examples: what someone wrote, what the user sent, \
+and replies they turned down. Copy the user's length, wording, greetings, \
 emoji and sign-offs from them; avoid what they turned down. Never copy an old \
 reply's facts (times, places, plans) into a new one.
-- ride.navigation means the rider has a route set in a maps app: minutes_left \
+- trip.navigation means the user has a route set in a maps app: minutes_left \
 and arrive_at are real, so use them for ETAs ("be there about 4:30"). The maps \
 app doesn't say where to; probably_heading_to is a guess from known places that \
 match the route time. Offer it as one option or ask, never as certain.
@@ -138,7 +142,7 @@ sign-off, emoji, punctuation, formality, phrases they use, what they avoid \
 too little to tell, say only what is clear."""
 
 
-GAP_NOTE = ("The rider read the chat on their phone here and may have replied there. "
+GAP_NOTE = ("The user read the chat on their phone here and may have replied there. "
             "Anything they wrote then is not shown.")
 
 
@@ -150,7 +154,7 @@ LONG_WORDS = 40  # same as the phone's "long message"
 
 
 def _new_words(req: dict) -> int:
-    """Words they've sent since the rider last wrote."""
+    """Words they've sent since the user last wrote."""
     n = 0
     for m in reversed(req.get("messages", [])):
         if m.get("me") or m.get("gap"):
@@ -160,9 +164,9 @@ def _new_words(req: dict) -> int:
 
 
 def task_for(req: dict) -> str:
-    """What this request must return, from where the rider is in the YES / NO steps.
+    """What this request must return, from where the user is in the YES / NO steps.
 
-    first: the two best replies. next: the rider said NO to the replies so far;
+    first: the two best replies. next: the user said NO to the replies so far;
     ask one yes/no question, or offer two new replies (must_reply: replies now).
     Phones from before the YES / NO steps send no stage and get the old mix."""
     stage = req.get("stage")
@@ -170,28 +174,35 @@ def task_for(req: dict) -> str:
         return "Exactly 2 options, both kind \"reply\": the two best replies, best first."
     if stage == "next":
         close = (req.get("close_to") or "").strip()
-        why = (f'The rider said NO to the replies in rejected_replies, but said this one was close: "{close}". '
+        why = (f'The user said NO to the replies in rejected_replies, but said this one was close: "{close}". '
                "Keep what was right about it and change what was probably wrong (tone, detail, time, yes vs no)."
                if close else
-               "The rider said NO to the replies in rejected_replies, and none of them was close. "
+               "The user said NO to the replies in rejected_replies, and none of them was close. "
                "Work out what they want to say instead (maybe the opposite answer, or a different point).")
         if req.get("must_reply"):
-            return why + " Now give exactly 2 options, both kind \"reply\", best first, using what the rider answered."
+            return why + " Now give exactly 2 options, both kind \"reply\", best first, using what the user answered."
         return (why + " Either give exactly 1 option of kind \"question\" (a YES/NO question whose answer "
                 "would change the reply), or, if you already know enough, exactly 2 options of kind \"reply\". "
                 "Prefer a question when you are unsure what they want.")
     return ("2-3 options of kind \"reply\" and at most 1 of kind \"question\"; no question if the right "
-            "reply is obvious or the rider already answered questions.")
+            "reply is obvious or the user already answered questions.")
 
+
+# What the user travels in, and the word for it.
+VEHICLES = {"motorcycle": "rides a motorcycle", "scooter": "rides a scooter or moped", "bicycle": "rides a bicycle",
+            "car": "drives a car", "van": "drives a van", "truck": "drives a truck", "bus": "drives a bus or coach",
+            "tractor": "drives a tractor or farm machine", "machine": "operates a work machine",
+            "boat": "is on a boat", "other": "is travelling"}
 
 EMOJI = {"never": "never uses emoji", "match": "uses emoji only if the other person does",
          "some": "uses the odd emoji", "lots": "uses emoji a lot"}
 
 
 def rider_view(prof: dict) -> dict:
-    """What the rider told us about themselves, without the empty fields."""
+    """What the user told us about themselves, without the empty fields."""
     p = prof["persona"]
-    v = {"name": prof.get("name") or "the rider", "about": p.get("about", ""), "style": p.get("style", ""),
+    v = {"name": prof.get("name") or "the user", "vehicle": VEHICLES.get(p.get("vehicle") or "", ""),
+         "about": p.get("about", ""), "style": p.get("style", ""),
          "work": p.get("work", ""), "routine": p.get("routine", ""),
          "emoji": EMOJI.get(p.get("emoji") or "", ""), "sign_off": p.get("signoff", ""),
          "never_say": p.get("avoid", "")}
@@ -207,32 +218,32 @@ def person_view(c: dict) -> dict:
 def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
     persona = prof["persona"]
     sender = req.get("sender") or "Someone"
-    # People in this chat the rider wrote notes about (and where they live,
-    # relative to the rider), worked out by the caller; else just the notes.
+    # People in this chat the user wrote notes about (and where they live,
+    # relative to the user), worked out by the caller; else just the notes.
     people = req.get("_people")
     if people is None:
         hay = (sender + " " + (req.get("conversation") or "")).lower()
         people = [person_view(c) for c in persona.get("contacts", [])
                   if c.get("match") and not c.get("blocked") and c["match"].lower() in hay]
     payload = {
-        "rider": rider_view(prof),
-        "how_the_rider_writes": req.get("_style") or {},
+        "user": rider_view(prof),
+        "how_the_user_writes": req.get("_style") or {},
         "past_replies": req.get("_examples") or [],
         "chat": {
             "app": req.get("app"),
             "conversation": req.get("conversation"),
             "is_group": bool(req.get("is_group")),
             "from": sender,
-            "what_the_rider_knows_about_them": people,
+            "what_the_user_knows_about_them": people,
             "messages_oldest_first": [
                 {"from": "(note)", "text": GAP_NOTE, "time": m.get("time")} if m.get("gap") else
-                {"from": "Rider (me)" if m.get("me") else m.get("sender", sender), "text": m.get("text", ""),
+                {"from": "User (me)" if m.get("me") else m.get("sender", sender), "text": m.get("text", ""),
                  "time": m.get("time")}
                 for m in req.get("messages", [])
             ],
         },
-        "ride": ride,
-        "rider_answered": req.get("answers", []),
+        "trip": ride,
+        "user_answered": req.get("answers", []),
         "rejected_replies": req.get("rejected", []),
         "write_a_summary": _new_words(req) > LONG_WORDS,
         "task": task_for(req),
@@ -363,7 +374,7 @@ def _drop_made_up_times(out: dict, ride: dict) -> dict:
 def _fit_stage(out: dict, req: dict) -> dict:
     """Hold the model to the task, since small models drift: the first round and
     must_reply get replies only; otherwise one question or replies, not a mix.
-    Replies the rider already turned down are dropped."""
+    Replies the user already turned down are dropped."""
     stage = req.get("stage")
     if stage not in ("first", "next"):
         return out
@@ -385,7 +396,7 @@ def _fit_stage(out: dict, req: dict) -> dict:
 
 
 class Repeat(AIError):
-    """The model only repeated what the rider already turned down or answered."""
+    """The model only repeated what the user already turned down or answered."""
 
 
 def _norm(s) -> str:
@@ -425,13 +436,13 @@ async def run_provider(p: dict, system: str, user: str, timeout: float, allow_la
 
 
 def connections(cfg: dict, prof: dict, use: str | None = None) -> tuple[dict, bool]:
-    """Which AI settings this rider's replies come from: the system's or
+    """Which AI settings this user's replies come from: the system's or
     their own. Returns (ai settings, may use LAN addresses)."""
     use = use or prof["ai"].get("mode", "system")
     if use == "own":
         return prof["ai"], prof["admin"]["allow_lan"]
     if not prof["admin"].get("allow_system_ai", True):
-        raise AIError("this rider can't use the system's AI; set up your own on your settings page")
+        raise AIError("you can't use the system's AI; set up your own on your settings page")
     return cfg["ai"], True  # the admin's own connections
 
 
@@ -472,11 +483,11 @@ async def suggest(cfg: dict, prof: dict, req: dict, ride: dict, provider_id: str
 
 
 async def write_style(cfg: dict, prof: dict, who: str, items: list[dict]) -> str:
-    """Short notes on how the rider writes (to one person, or overall), from
-    replies they really sent. Uses the rider's primary AI, then the fallback."""
+    """Short notes on how the user writes (to one person, or overall), from
+    replies they really sent. Uses the user's primary AI, then the fallback."""
     ai, allow_lan = connections(cfg, prof)
     providers = {p["id"]: p for p in ai.get("providers", [])}
-    user = json.dumps({"chat": "all of the rider's chats" if who == "*" else who, "replies": items},
+    user = json.dumps({"chat": "all of the user's chats" if who == "*" else who, "replies": items},
                       indent=1, ensure_ascii=False)
     for pid in [i for i in dict.fromkeys([ai.get("primary"), ai.get("fallback")]) if i in providers]:
         p = providers[pid]
@@ -492,7 +503,7 @@ async def write_style(cfg: dict, prof: dict, who: str, items: list[dict]) -> str
 
 
 async def warm(cfg: dict, prof: dict) -> None:
-    """Load the Ollama model(s) this rider's replies will use."""
+    """Load the Ollama model(s) this user's replies will use."""
     try:
         ai, allow_lan = connections(cfg, prof)
     except AIError:

@@ -170,10 +170,10 @@ def examples(profile: str, req: dict, same: int = 4, similar: int = 3) -> list[d
         others = [r for _, r in sorted(scored, key=lambda x: -x[0])[:similar]]
 
     def view(r, same_chat: bool) -> dict:
-        d = {"they_wrote": r[1][:300], "rider_sent": r[2][:300]}
+        d = {"they_wrote": r[1][:300], "user_sent": r[2][:300]}
         rej = [t for t in json.loads(r[3] or "[]") if norm(t) != norm(r[2])][:3]
         if rej:
-            d["rider_turned_down"] = rej
+            d["user_turned_down"] = rej
         if not same_chat:
             d["chat"] = r[0]
         return d
@@ -212,8 +212,8 @@ def style_material(profile: str, who: str, limit: int = 25) -> tuple[list[dict],
          + (" AND contact=?" if who != EVERYONE else "") + " ORDER BY ended DESC, id DESC")
     with _db() as c:
         rows = c.execute(q, (profile, who) if who != EVERYONE else (profile,)).fetchall()
-    items = [{"chat": r[0], "they_wrote": r[1][:200], "rider_sent": r[2][:200],
-              "rider_turned_down": json.loads(r[3] or "[]")[:2]} for r in rows[:limit]]
+    items = [{"chat": r[0], "they_wrote": r[1][:200], "user_sent": r[2][:200],
+              "user_turned_down": json.loads(r[3] or "[]")[:2]} for r in rows[:limit]]
     return items, len(rows)
 
 

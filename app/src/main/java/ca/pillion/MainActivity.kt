@@ -115,10 +115,10 @@ class MainActivity : ComponentActivity() {
             // No Android Auto screen: ride with the phone on the bars instead.
             Button({ startActivity(Intent(this@MainActivity, RideActivity::class.java)) },
                 Modifier.fillMaxWidth().height(72.dp)) {
-                Text(if (riding) "Open the riding screen" else "Start riding", style = MaterialTheme.typography.titleLarge)
+                Text(if (riding) "Open the road screen" else "Start road mode", style = MaterialTheme.typography.titleLarge)
             }
-            if (riding) OutlinedButton({ app.setPhoneRide(false) }, Modifier.fillMaxWidth()) { Text("Stop riding") }
-            else Text("Big YES / NO buttons on the phone, for riding without Android Auto. With Android Auto, its screen works on its own.",
+            if (riding) OutlinedButton({ app.setPhoneRide(false) }, Modifier.fillMaxWidth()) { Text("Stop road mode") }
+            else Text("Big YES / NO buttons on the phone, for when you have no Android Auto screen. With Android Auto, its screen works on its own.",
                 color = Color.Gray, style = MaterialTheme.typography.bodySmall)
 
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -172,13 +172,13 @@ class MainActivity : ComponentActivity() {
                 Need("Notifications", granted(Manifest.permission.POST_NOTIFICATIONS)) {
                     askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                 }
-                Need("Bring the riding screen up over other apps (maps)", AndroidSettings.canDrawOverlays(this@MainActivity)) {
+                Need("Bring the road screen up over other apps (maps)", AndroidSettings.canDrawOverlays(this@MainActivity)) {
                     startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         android.net.Uri.parse("package:$packageName")))
                 }
                 // Android 14+: bringing the riding screen up on a locked phone needs this.
                 if (Build.VERSION.SDK_INT >= 34) {
-                    Need("Bring the riding screen up on a locked phone",
+                    Need("Bring the road screen up on a locked phone",
                         getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
                         startActivity(Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
                             android.net.Uri.parse("package:$packageName")))

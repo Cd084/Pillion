@@ -167,12 +167,12 @@ class Notifier(private val context: Context) {
     init {
         val m = context.getSystemService(NotificationManager::class.java)
         m.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Messages while riding", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(CHANNEL, "Messages on the road", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null) // we speak instead
             })
-        m.createNotificationChannel(NotificationChannel(RIDING_CHANNEL, "Riding", NotificationManager.IMPORTANCE_LOW))
+        m.createNotificationChannel(NotificationChannel(RIDING_CHANNEL, "Road mode", NotificationManager.IMPORTANCE_LOW))
         m.createNotificationChannel(
-            NotificationChannel(POPUP_CHANNEL, "Riding screen pop-up", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(POPUP_CHANNEL, "Road screen pop-up", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null)
             })
     }
@@ -210,11 +210,11 @@ class Notifier(private val context: Context) {
         if (!allowed()) return
         nm.notify(RIDING_ID, NotificationCompat.Builder(context, RIDING_CHANNEL)
             .setSmallIcon(R.drawable.ic_chat)
-            .setContentTitle("Pillion: riding")
-            .setContentText("Tap for the riding screen")
+            .setContentTitle("Pillion: road mode on")
+            .setContentText("Tap for the road screen")
             .setOngoing(true)
             .setContentIntent(rideIntent())
-            .addAction(0, "Stop riding", rideIntent(stop = true, code = 1))
+            .addAction(0, "Stop road mode", rideIntent(stop = true, code = 1))
             .build())
     }
 

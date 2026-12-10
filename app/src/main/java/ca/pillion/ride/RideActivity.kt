@@ -165,8 +165,8 @@ class RideActivity : ComponentActivity() {
                 Text("Pillion", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF5A524))
                 Text(when {
                     speaking -> "Speaking…"
-                    car -> "Riding · Android Auto connected"
-                    else -> "Riding"
+                    car -> "Road mode · Android Auto connected"
+                    else -> "Road mode"
                 }, fontSize = 15.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             BigButton("Stop", R.drawable.ic_close, Color(0xFF1E293B), Modifier.heightIn(min = 52.dp).width(120.dp),

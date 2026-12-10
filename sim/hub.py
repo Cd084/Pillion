@@ -438,13 +438,13 @@ def canned(payload: dict) -> dict:
     two replies the rider hasn't turned down yet."""
     chat = payload.get("chat", {})
     msgs = chat.get("messages_oldest_first", [])
-    last = next((m["text"] for m in reversed(msgs) if m.get("from") != "Rider (me)"), "")
+    last = next((m["text"] for m in reversed(msgs) if m.get("from") not in ("User (me)", "Rider (me)")), "")
     who = (chat.get("from") or "them").split()[0]
     low = last.lower()
     pool = next(p for words, p in TOPICS if not words or any(w in low for w in words))
     task = payload.get("task", "")
     rejected = {t.strip().lower() for t in payload.get("rejected_replies") or []}
-    asked = {a.get("question") for a in payload.get("rider_answered") or []}
+    asked = {a.get("question") for a in (payload.get("user_answered") or payload.get("rider_answered") or [])}
     summary = f"{who} sent a long message: " + " ".join(last.split()[:18]) + "…" if payload.get("write_a_summary") else ""
 
     def reply(label, text):
@@ -470,7 +470,7 @@ async def ai_chat(body: dict):
         payload = {}
     if "replies" in payload and AI.mode != "ollama":
         # The server learning how the rider writes (style notes).
-        sent = [r.get("rider_sent", "") for r in payload["replies"]]
+        sent = [r.get("user_sent", r.get("rider_sent", "")) for r in payload["replies"]]
         notes = (f"Sim notes from {len(sent)} replies to {payload.get('chat')}: short, "
                  + ("signs off with x. " if any(s.rstrip().endswith("x") for s in sent) else "no sign-off. ")
                  + ("Uses emoji." if any(ord(ch) > 0x2000 for s in sent for ch in s) else "No emoji."))

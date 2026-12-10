@@ -76,10 +76,15 @@ button.small { padding:4px 10px; font-size:13px; }
     <div><label>Reply language</label><input id="r-language"></div>
     <div><label>Number of reply options</label><input id="r-count" type="number" min="2" max="6"></div>
   </div>
-  <label>About you</label><textarea id="p-about" placeholder="e.g. I ride a motorcycle to work; my girlfriend Sarah and I live together."></textarea>
+  <label>What you're usually in</label><select id="p-vehicle">
+    <option value="">Not saying</option><option value="motorcycle">Motorcycle</option><option value="scooter">Scooter or moped</option>
+    <option value="bicycle">Bicycle</option><option value="car">Car</option><option value="van">Van</option>
+    <option value="truck">Truck or lorry</option><option value="bus">Bus or coach</option><option value="tractor">Tractor or farm machine</option>
+    <option value="machine">Work machine (digger, forklift...)</option><option value="boat">Boat</option><option value="other">Something else</option></select>
+  <label>About you</label><textarea id="p-about" placeholder="e.g. I commute to work; my partner Sarah and I live together."></textarea>
   <div class="row">
     <div><label>Your work</label><input id="p-work" placeholder="e.g. site manager at a builder, start at 7"></div>
-    <div><label>Your usual week</label><input id="p-routine" placeholder="e.g. ride to work Mon–Fri, gym Tue and Thu evenings"></div>
+    <div><label>Your usual week</label><input id="p-routine" placeholder="e.g. to work Mon–Fri, gym Tue and Thu evenings"></div>
   </div>
   <label>How you write</label><textarea id="p-style"></textarea>
   <div class="row">
@@ -93,7 +98,7 @@ button.small { padding:4px 10px; font-size:13px; }
 
 <section>
   <h2>People</h2>
-  <p class="hint">Who someone is and how you talk to them makes the biggest difference: a work colleague gets a clear, polite reply, your partner a casual one. With an address, replies can say "on my way to you, 20 min" when you're riding there. <b>Blocked</b>: their messages are never read out or answered, and never leave your phone.</p>
+  <p class="hint">Who someone is and how you talk to them makes the biggest difference: a work colleague gets a clear, polite reply, your partner a casual one. With an address, replies can say "on my way to you, 20 min" when you're heading there. <b>Blocked</b>: their messages are never read out or answered, and never leave your phone.</p>
   <div id="people"></div>
   <div class="btns"><button class="small" onclick="addPerson()">Add a person</button></div>
   <div id="new-people"></div>
@@ -113,13 +118,13 @@ button.small { padding:4px 10px; font-size:13px; }
 <section>
   <h2>Apps</h2>
   <p class="hint">Which apps you hear on the road, and when. Messages outside the hours are left alone on the phone. You can also switch apps on and off from the car.</p>
-  <p class="hint"><b>Keep</b>: the phone remembers each conversation for this long, even when you're not riding, so the AI knows what's already been said. It stays on the phone; only the conversation being answered is sent, with the message. Needs Pillion app 0.9.0 or newer.</p>
+  <p class="hint"><b>Keep</b>: the phone remembers each conversation for this long, even when you're not on the road, so the AI knows what's already been said. It stays on the phone; only the conversation being answered is sent, with the message. Needs Pillion app 0.9.0 or newer.</p>
   <div id="apps"></div>
 </section>
 
 <section>
   <h2>Calendars</h2>
-  <p class="hint">Lets replies fit what you have on, e.g. "on my way to the dentist" when you're riding towards it. Event details are only shared with people it suits.</p>
+  <p class="hint">Lets replies fit what you have on, e.g. "on my way to the dentist" when you're heading towards it. Event details are only shared with people it suits.</p>
   <label class="check"><input type="checkbox" id="cal-on"> Use my calendars</label>
   <label class="check"><input type="checkbox" id="cal-phone"> My phone's calendars (choose which in the phone app)</label>
   <div class="row">
@@ -274,7 +279,7 @@ function render() {
   $("p-tz").placeholder = "From your phone (now " + Intl.DateTimeFormat().resolvedOptions().timeZone + ")";
   $("r-language").value = P.replies.language; $("r-count").value = P.replies.count;
   $("p-about").value = P.persona.about; $("p-style").value = P.persona.style;
-  for (const k of ["work", "routine", "emoji", "signoff", "avoid"]) $("p-" + k).value = P.persona[k] || "";
+  for (const k of ["vehicle", "work", "routine", "emoji", "signoff", "avoid"]) $("p-" + k).value = P.persona[k] || "";
   renderPeople(); renderApps(); loadLearning();
   const C = P.calendar;
   $("cal-on").checked = C.on; $("cal-phone").checked = C.phone;
@@ -343,7 +348,7 @@ async function loadLearning() {
   $("learn-stats").innerHTML = L.messages ? `Last ${L.days} days: <b>${L.messages}</b> messages, you replied to <b>${L.replied}</b>.
     You sent the <b>first</b> reply offered ${pct(L.first_reply_picked, L.replied)} of the time, and one of the offered
     replies ${pct(L.an_offered_reply_picked, L.replied)}${L.avg_steps > 1 ? `, after ${L.avg_steps} steps on average` : ""}.
-    <br>${L.examples_total} sent replies to learn from.` : "Nothing learned yet: it starts with your next ride.";
+    <br>${L.examples_total} sent replies to learn from.` : "Nothing learned yet: it starts with your next trip.";
   const overall = L.styles.find(s => s.contact === "*");
   $("learn-styles").innerHTML = overall ? `<p class="hint">How you write overall: ${esc(overall.notes)}
     <button class="small" onclick="forgetStyle('*')">Forget</button></p>` : "";
@@ -482,7 +487,7 @@ function ago(s) {
   if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago";
   if (s < 172800) return Math.round(s / 3600) + " h ago"; return Math.round(s / 86400) + " days ago";
 }
-const modeText = {car: "in the car", phone: "riding (phone screen)", testing: "testing at home", idle: "not riding"};
+const modeText = {car: "on Android Auto", phone: "on the road (phone screen)", testing: "testing at home", idle: "not on the road"};
 function renderDevices() {
   $("devices").innerHTML = devices.map(d => `
     <div class="dev"><span class="dot ${d.online ? "on" : ""}"></span>
@@ -498,11 +503,11 @@ async function forgetDevice(id) {
 
 // ---- save
 function collect() {
-  P.name = $("p-name").value.trim() || "Rider";
+  P.name = $("p-name").value.trim() || "Me";
   P.timezone = $("p-tz").value.trim();
   P.replies = {language: $("r-language").value || "English", count: +$("r-count").value || 4};
   Object.assign(P.persona, {about: $("p-about").value, style: $("p-style").value, work: $("p-work").value,
-    routine: $("p-routine").value, emoji: $("p-emoji").value, signoff: $("p-signoff").value, avoid: $("p-avoid").value});
+    vehicle: $("p-vehicle").value, routine: $("p-routine").value, emoji: $("p-emoji").value, signoff: $("p-signoff").value, avoid: $("p-avoid").value});
   Object.assign(P.calendar, {on: $("cal-on").checked, phone: $("cal-phone").checked,
     hours_before: +$("cal-before").value || 0, hours_after: +$("cal-after").value || 10});
   const m = document.querySelector("input[name=ai-mode]:checked");

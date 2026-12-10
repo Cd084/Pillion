@@ -43,15 +43,15 @@ button.small { padding:4px 10px; font-size:13px; }
 <main>
 
 <section>
-  <h2>Riders</h2>
-  <p class="hint">Each rider has a phone key and their own settings page (people, apps, calendars, Home Assistant, AI). Riders sign in to their page from the phone app ("My settings"), or with a link you make here.</p>
+  <h2>Users</h2>
+  <p class="hint">Each user has a phone key and their own settings page (people, apps, calendars, Home Assistant, AI). Users sign in to their page from the phone app ("My settings"), or with a link you make here.</p>
   <div id="riders"></div>
-  <div class="btns"><button onclick="addRider()">Add rider</button></div>
+  <div class="btns"><button onclick="addRider()">Add user</button></div>
 </section>
 
 <section>
   <h2>System AI connections</h2>
-  <p class="hint">Riders use these unless they set up their own (and you can stop a rider using them). Add as many as you like, then pick which one is used first and which takes over if it fails or is too slow.</p>
+  <p class="hint">Users have these unless they set up their own (and you can stop a user having them). Add as many as you like, then pick which one is used first and which takes over if it fails or is too slow.</p>
   <div id="providers"></div>
   <div class="row" style="margin-top:8px">
     <select id="preset"></select>
@@ -66,9 +66,9 @@ button.small { padding:4px 10px; font-size:13px; }
 
 <section>
   <h2>Try the system AI</h2>
-  <p class="hint">A made-up message, answered by the system connections with one rider's settings. Save first if you changed anything.</p>
+  <p class="hint">A made-up message, answered by the system connections with one user's settings. Save first if you changed anything.</p>
   <div class="row">
-    <div><label>As rider</label><select id="t-rider"></select></div>
+    <div><label>As user</label><select id="t-rider"></select></div>
     <div><label>Connection</label><select id="t-provider"></select></div>
   </div>
   <div class="row">
@@ -88,8 +88,8 @@ button.small { padding:4px 10px; font-size:13px; }
 <section>
   <h2>System settings</h2>
   <div class="row">
-    <div><label>Public address (for riders' sign-in links)</label><input id="public-url" placeholder="https://pillion.example.com"></div>
-    <div><label>Default time zone (until a rider's phone reports theirs)</label><input id="tz"></div>
+    <div><label>Public address (for users' sign-in links)</label><input id="public-url" placeholder="https://pillion.example.com"></div>
+    <div><label>Default time zone (until a user's phone reports theirs)</label><input id="tz"></div>
   </div>
   <div class="row">
     <div><label>Route timing</label><select id="eta-provider"><option value="osrm">OSRM (free, no traffic)</option><option value="google">Google Routes (traffic, needs a key)</option><option value="none">Off</option></select></div>
@@ -156,7 +156,7 @@ function ago(s) {
   if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago";
   if (s < 172800) return Math.round(s / 3600) + " h ago"; return Math.round(s / 86400) + " days ago";
 }
-const modeText = {car: "in the car", phone: "riding (phone screen)", testing: "testing at home", idle: "not riding"};
+const modeText = {car: "on Android Auto", phone: "on the road (phone screen)", testing: "testing at home", idle: "not on the road"};
 function renderRiders() {
   const qrs = {}; riders.forEach((r, i) => { const q = $("qr-" + i); if (q) qrs[r.id] = q.innerHTML; });
   $("riders").innerHTML = riders.map((r, i) => {
@@ -186,12 +186,12 @@ function renderRiders() {
         || '<p class="dim" style="margin:4px 0">No phone has connected with this key yet.</p>'}
       <div class="qr" id="qr-${i}">${qrs[r.id] || ""}</div>
     </div>`;
-  }).join("") || '<p class="dim">No riders yet.</p>';
+  }).join("") || '<p class="dim">No users yet.</p>';
   const opts = riders.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
   const keep = $("t-rider").value; $("t-rider").innerHTML = opts; if (keep) $("t-rider").value = keep;
 }
 async function addRider() {
-  const name = prompt("Rider's name?"); if (!name) return;
+  const name = prompt("User's name?"); if (!name) return;
   await api("/admin/riders", {method: "POST", body: JSON.stringify({name})}); load(true);
 }
 async function renameRider(i) {

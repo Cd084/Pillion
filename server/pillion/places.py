@@ -94,7 +94,7 @@ async def geocode(cfg: dict, q: str) -> tuple[float, float] | None:
             elif how == "osm":
                 # Nominatim's rules: identify the client, at most one request a second.
                 r = await c.get("https://nominatim.openstreetmap.org/search", params={"q": q, "format": "json", "limit": 1},
-                                headers={"User-Agent": "Pillion (self-hosted rider assistant)"})
+                                headers={"User-Agent": "Pillion (self-hosted messaging assistant)"})
                 res = r.json()
                 if res:
                     found = (float(res[0]["lat"]), float(res[0]["lon"]))
@@ -118,11 +118,11 @@ async def info(cfg: dict, spot: tuple[float, float], loc: dict | None, now: date
     dist = haversine_km(lat, lon, *spot)
     out: dict = {"km_away": round(dist, 1)}
     if dist < 0.3:
-        out["rider_is_there"] = True
+        out["user_is_there"] = True
         return out
     h = heading_towards(loc, spot)
     if h is not None:
-        out["rider_heading_that_way"] = h
+        out["user_heading_that_way"] = h
     if route and dist < 400:
         mins = await route_minutes(cfg, lat, lon, *spot)
         if mins is not None:

@@ -158,7 +158,7 @@ def rider_auth(request: Request) -> tuple[dict, dict, str]:
     cfg = config.load()
     prof = _prof(cfg, row[0])
     if not prof:
-        raise HTTPException(401, "this rider no longer exists")
+        raise HTTPException(401, "this user no longer exists")
     return cfg, prof, _h(sid)
 
 
@@ -785,7 +785,7 @@ async def admin_system(body: dict, cfg: dict = Depends(admin_auth)):
 
 @app.post("/admin/riders")
 async def admin_add_rider(body: dict, cfg: dict = Depends(admin_auth)):
-    p = config.new_profile(str(body.get("name") or "Rider")[:60])
+    p = config.new_profile(str(body.get("name") or "User")[:60])
     cfg["profiles"].append(config._merge(config.PROFILE_DEFAULTS, p))
     config.save(cfg)
     return {"id": p["id"]}
@@ -795,9 +795,9 @@ async def admin_add_rider(body: dict, cfg: dict = Depends(admin_auth)):
 async def admin_update_rider(pid: str, body: dict, cfg: dict = Depends(admin_auth)):
     prof = _prof(cfg, pid)
     if not prof:
-        raise HTTPException(404, "no such rider")
+        raise HTTPException(404, "no such user")
     if "name" in body:
-        prof["name"] = str(body["name"] or "Rider")[:60]
+        prof["name"] = str(body["name"] or "User")[:60]
     for k in ("allow_system_ai", "allow_lan"):
         if k in (body.get("admin") or {}):
             prof["admin"][k] = bool(body["admin"][k])
@@ -809,7 +809,7 @@ async def admin_update_rider(pid: str, body: dict, cfg: dict = Depends(admin_aut
 @app.delete("/admin/riders/{pid}")
 async def admin_remove_rider(pid: str, cfg: dict = Depends(admin_auth)):
     if not _prof(cfg, pid):
-        raise HTTPException(404, "no such rider")
+        raise HTTPException(404, "no such user")
     cfg["profiles"] = [p for p in cfg["profiles"] if p["id"] != pid]
     config.save(cfg)
     with _db() as c:
@@ -825,7 +825,7 @@ async def admin_remove_rider(pid: str, cfg: dict = Depends(admin_auth)):
 async def admin_new_key(pid: str, cfg: dict = Depends(admin_auth)):
     prof = _prof(cfg, pid)
     if not prof:
-        raise HTTPException(404, "no such rider")
+        raise HTTPException(404, "no such user")
     prof["api_token"] = secrets.token_urlsafe(32)
     config.save(cfg)
     return {"api_token": prof["api_token"]}
@@ -836,7 +836,7 @@ async def admin_link(pid: str, request: Request, cfg: dict = Depends(admin_auth)
     """A sign-in link for a rider's settings page (to send them, or to open
     their page yourself)."""
     if not _prof(cfg, pid):
-        raise HTTPException(404, "no such rider")
+        raise HTTPException(404, "no such user")
     return _make_link(cfg, request, pid)
 
 
