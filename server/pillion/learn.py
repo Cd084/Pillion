@@ -67,7 +67,7 @@ def _incoming(req: dict) -> str:
     """What they've sent since the rider last wrote."""
     out = []
     for m in reversed(req.get("messages", [])):
-        if m.get("me"):
+        if m.get("me") or m.get("gap"):
             break
         out.append(m.get("text") or "")
     return "\n".join(reversed(out))[:2000]

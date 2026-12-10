@@ -14,8 +14,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
+/** One line of a chat. [gap]: the rider read the chat on the phone here and may have replied there. */
 @Serializable
-data class ChatLine(val sender: String, val text: String, val ts: Long = 0, val me: Boolean = false)
+data class ChatLine(val sender: String, val text: String, val ts: Long = 0, val me: Boolean = false,
+                    val gap: Boolean = false)
 
 @Serializable
 data class Fix(val lat: Double, val lon: Double, val speed_mps: Double? = null, val bearing: Double? = null)
@@ -60,6 +62,8 @@ data class SuggestRequest(
     val must_reply: Boolean = false,
     /** The route in Google Maps / Waze, if one is set. */
     val nav: Nav? = null,
+    /** [messages] is the whole kept conversation, not just the notification. */
+    val history: Boolean = false,
 )
 
 @Serializable

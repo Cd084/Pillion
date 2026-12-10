@@ -203,27 +203,98 @@ def _make_link(cfg: dict, request: Request, pid: str) -> dict:
 
 
 # ---------------------------------------------------------------- chat history
-# The phone only sees the few messages a notification carries, so we keep our
-# own record per rider and conversation to give the AI more to go on.
+# Phones from 0.9.0 keep each conversation themselves (for the hours the rider
+# set per app) and send all of it ("history": true). Older phones only send what
+# a notification carries, so for them the server merges in what it has seen.
+# Either way the server's copy is deleted after the app's keep time.
 
-def remember_and_merge(profile_id: str, req: dict) -> list[dict]:
+HISTORY_LINES = 60     # most lines of a conversation the AI is given
+HISTORY_CHARS = 6000   # and most characters (the small models have 8K tokens)
+
+
+def _when(ts: int) -> str | None:
+    return time.strftime("%a %H:%M", time.localtime(ts / 1000)) if ts else None
+
+
+def prune_messages(prof: dict, c: sqlite3.Connection) -> None:
+    """Delete this rider's stored messages older than each app's keep time."""
+    now_ms = int(time.time() * 1000)
+    names = {m["name"]: k for k, m in config.APP_CATALOG.items()}
+    for (prefix,) in c.execute("SELECT DISTINCT substr(thread, 1, instr(thread, '|')) FROM msg WHERE profile=?",
+                               (prof["id"],)).fetchall():
+        key = names.get(prefix.rstrip("|"))
+        hours = config.keep_hours(prof, key) if key else config.APP_RULE_DEFAULTS["keep_hours"]
+        c.execute("DELETE FROM msg WHERE profile=? AND substr(thread, 1, length(?))=? AND ts<?",
+                  (prof["id"], prefix, prefix, now_ms - hours * 3600_000))
+
+
+@app.on_event("startup")
+async def _prune_hourly() -> None:
+    """Also delete old messages for riders who aren't riding."""
+    async def loop():
+        while True:
+            try:
+                cfg = config.load()
+                with _db() as c:
+                    for p in cfg["profiles"]:
+                        prune_messages(p, c)
+                    # Riders that no longer exist.
+                    ids = [p["id"] for p in cfg["profiles"]]
+                    c.execute(f"DELETE FROM msg WHERE profile NOT IN ({','.join('?' * len(ids)) or 'NULL'})", ids)
+            except Exception as e:
+                log.warning("pruning messages failed: %r", e)
+            await asyncio.sleep(3600)
+    asyncio.create_task(loop())
+
+
+def _fit(lines: list[dict]) -> list[dict]:
+    """The newest lines that fit the AI's budget."""
+    out, size = [], 0
+    for m in reversed(lines[-HISTORY_LINES:]):
+        size += len(m.get("text") or "")
+        if out and size > HISTORY_CHARS:
+            break
+        out.append(m)
+    return out[::-1]
+
+
+def remember_and_merge(prof: dict, req: dict) -> list[dict]:
     thread = f"{req.get('app')}|{req.get('conversation') or req.get('sender')}"
+    key = config.app_key(req.get("app") or "")
+    keep = config.keep_hours(prof, key) if key else config.APP_RULE_DEFAULTS["keep_hours"]
+    sent = [m for m in req.get("messages", []) if isinstance(m, dict)]
     with _db() as c:
-        for m in req.get("messages", []):
-            c.execute("INSERT OR IGNORE INTO msg VALUES (?,?,?,?,?,?)",
-                      (profile_id, thread, m.get("sender", ""), 1 if m.get("me") else 0, m.get("text", ""),
-                       int(m.get("ts") or 0)))
-        rows = c.execute("SELECT sender, me, text, ts FROM msg WHERE profile=? AND thread=? ORDER BY ts DESC LIMIT 20",
-                         (profile_id, thread)).fetchall()
-    return [{"sender": s, "me": bool(me), "text": t, "ts": ts,
-             "time": time.strftime("%a %H:%M", time.localtime(ts / 1000)) if ts else None}
-            for s, me, t, ts in reversed(rows)]
+        # Only for older phones: newer ones keep the conversation themselves.
+        if keep and not req.get("history"):
+            for m in sent:
+                if m.get("gap"):
+                    continue
+                c.execute("INSERT OR IGNORE INTO msg VALUES (?,?,?,?,?,?)",
+                          (prof["id"], thread, m.get("sender", ""), 1 if m.get("me") else 0, m.get("text", ""),
+                           int(m.get("ts") or 0)))
+        prune_messages(prof, c)
+        if req.get("history"):
+            rows = None  # the phone sent the whole conversation
+        else:
+            rows = c.execute("SELECT sender, me, text, ts FROM msg WHERE profile=? AND thread=? "
+                             "ORDER BY ts DESC LIMIT ?", (prof["id"], thread, HISTORY_LINES)).fetchall()
+    if rows is None or not rows:
+        lines = [{"sender": m.get("sender", ""), "me": bool(m.get("me")), "text": m.get("text", ""),
+                  "ts": int(m.get("ts") or 0), "gap": bool(m.get("gap"))} for m in sent]
+    else:
+        lines = [{"sender": s, "me": bool(me), "text": t, "ts": ts} for s, me, t, ts in reversed(rows)]
+    for m in lines:
+        m["time"] = _when(m["ts"])
+    return _fit(lines)
 
 
-def record_sent(profile_id: str, app_name: str, conversation: str, text: str) -> None:
+def record_sent(prof: dict, app_name: str, conversation: str, text: str) -> None:
+    key = config.app_key(app_name)
+    if key and not config.keep_hours(prof, key):
+        return
     with _db() as c:
         c.execute("INSERT OR IGNORE INTO msg VALUES (?,?,?,?,?,?)",
-                  (profile_id, f"{app_name}|{conversation}", "me", 1, text, int(time.time() * 1000)))
+                  (prof["id"], f"{app_name}|{conversation}", "me", 1, text, int(time.time() * 1000)))
 
 
 # ---------------------------------------------------------------- devices
@@ -390,7 +461,7 @@ async def suggest(body: dict, request: Request, auth: tuple = Depends(phone_auth
     body = dict(body)
     if config.blocked(prof, body.get("sender") or "", body.get("conversation") or ""):
         return JSONResponse({"error": "blocked"}, status_code=403)  # the phone drops it quietly
-    body["messages"] = remember_and_merge(prof["id"], body)
+    body["messages"] = remember_and_merge(prof, body)
     round_id = learn.start_or_update(prof["id"], body)
     # What the rider sent before, and how they write: the learning part.
     body["_examples"] = learn.examples(prof["id"], body)
@@ -450,11 +521,20 @@ async def phone_login_link(request: Request, auth: tuple = Depends(phone_auth)):
     return _make_link(auth[0], request, auth[1]["id"])
 
 
+def _keeps_own_history(request: Request) -> bool:
+    """Phones from 0.9.0 keep conversations themselves."""
+    try:
+        return tuple(int(x) for x in _hdr(request, "x-pillion-version").split(".")[:2]) >= (0, 9)
+    except ValueError:
+        return False
+
+
 @app.post("/api/sent")
-async def sent(body: dict, auth: tuple = Depends(phone_auth)):
+async def sent(body: dict, request: Request, auth: tuple = Depends(phone_auth)):
     cfg, prof = auth
     conv = body.get("conversation") or body.get("sender", "")
-    record_sent(prof["id"], body.get("app", ""), conv, body.get("text", ""))
+    if not _keeps_own_history(request):
+        record_sent(prof, body.get("app", ""), conv, body.get("text", ""))
     contact = learn.sent(prof["id"], body.get("app", ""), conv, body.get("text", ""))
     if contact:
         asyncio.create_task(_update_style(cfg, prof, contact))
@@ -604,9 +684,10 @@ async def rider_learning(auth: tuple = Depends(rider_auth)):
     rider has chatted with who aren't in their People list yet."""
     _, prof, _ = auth
     known = [c["match"].lower() for c in prof["persona"].get("contacts", []) if c.get("match")]
-    with _db() as c:
-        threads = c.execute("SELECT thread, MAX(ts) FROM msg WHERE profile=? GROUP BY thread ORDER BY 2 DESC LIMIT 60",
-                            (prof["id"],)).fetchall()
+    with learn._db() as c:
+        # From the learning rounds: the stored messages are deleted after hours.
+        threads = c.execute("SELECT thread, MAX(started) FROM round WHERE profile=? GROUP BY thread "
+                            "ORDER BY 2 DESC LIMIT 60", (prof["id"],)).fetchall()
     seen = []
     for t, _ts in threads:
         app_name, _, who = t.partition("|")
@@ -735,6 +816,7 @@ async def admin_remove_rider(pid: str, cfg: dict = Depends(admin_auth)):
         c.execute("DELETE FROM session WHERE profile=?", (pid,))
         c.execute("DELETE FROM login WHERE profile=?", (pid,))
         c.execute("DELETE FROM device WHERE profile=?", (pid,))
+        c.execute("DELETE FROM msg WHERE profile=?", (pid,))
     learn.forget(pid)
     return {"ok": True}
 

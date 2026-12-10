@@ -93,6 +93,16 @@ way to you, about 20 min"), not as certain.
 who is asking (partner, family, close friend); with work contacts or groups say \
 "at an appointment" or similar. Never reveal "Private appointment" details.
 - Keep replies short like real texts. Match the tone of the chat.
+- messages_oldest_first can cover hours of the conversation. Answer the NEWEST \
+messages, using the earlier ones only as background: the subject may have moved \
+on. Don't answer questions that were already answered, or bring back plans that \
+later messages changed. A "(note)" line means the rider read the chat on their \
+phone there and may have replied without it being shown: don't repeat or \
+contradict what they may already have said, and prefer replies that move on \
+from the latest message.
+- If is_group is true, the reply goes to everyone in the group, not only to \
+the sender. Write it for the whole group (name the person if it answers just \
+them), and keep private details out.
 - If the message needs no answer (e.g. "ok", a thumbs up), offer short \
 acknowledgements.
 - "rider" describes the rider (work, routine, how they write, emoji use, sign-off, \
@@ -128,6 +138,10 @@ sign-off, emoji, punctuation, formality, phrases they use, what they avoid \
 too little to tell, say only what is clear."""
 
 
+GAP_NOTE = ("The rider read the chat on their phone here and may have replied there. "
+            "Anything they wrote then is not shown.")
+
+
 class AIError(Exception):
     pass
 
@@ -139,7 +153,7 @@ def _new_words(req: dict) -> int:
     """Words they've sent since the rider last wrote."""
     n = 0
     for m in reversed(req.get("messages", [])):
-        if m.get("me"):
+        if m.get("me") or m.get("gap"):
             break
         n += len((m.get("text") or "").split())
     return n
@@ -211,6 +225,7 @@ def build_user_prompt(req: dict, ride: dict, prof: dict) -> str:
             "from": sender,
             "what_the_rider_knows_about_them": people,
             "messages_oldest_first": [
+                {"from": "(note)", "text": GAP_NOTE, "time": m.get("time")} if m.get("gap") else
                 {"from": "Rider (me)" if m.get("me") else m.get("sender", sender), "text": m.get("text", ""),
                  "time": m.get("time")}
                 for m in req.get("messages", [])

@@ -65,7 +65,7 @@ Assistant on their settings page. The admin manages riders and the server.
 | About you | People: who they are and how you write to them |
 |---|---|
 | ![You](docs/screenshots/rider-you.png) | ![People](docs/screenshots/rider-people.png) |
-| **Learning from your replies** | **Apps and quiet hours** |
+| **Learning from your replies** | **Apps: quiet hours and how long to keep chats** |
 | ![Learning](docs/screenshots/rider-learning.png) | ![Apps](docs/screenshots/rider-apps.png) |
 | **Home Assistant buttons** | **Admin: riders, permissions and phones** |
 | ![Home Assistant](docs/screenshots/rider-home-assistant.png) | ![Admin](docs/screenshots/admin-riders.png) |
@@ -79,6 +79,14 @@ The screenshots show made-up riders.
 - **Announces before reading.** You hear "New message from Sarah on WhatsApp.
   Would you like to listen to it?" and answer YES or NO. Long messages offer a
   **summary** first.
+- **Group chats are clear.** "New message from Sarah in the group Family", and
+  every reply asks "Send reply 1 to the group?", so you know everyone will see
+  it.
+- **Remembers the whole conversation.** The phone keeps each chat for as long as
+  you choose per app (1 to 72 hours, 24 by default), even when you aren't
+  riding. The AI sees what was said in between, not just the newest message, so
+  its replies don't drag up old questions. If you read a chat on the phone
+  itself, Pillion notes that you may have replied there.
 - **Two screens, same questions:** Android Auto (as a media app with big
   coloured tiles), or the phone's own riding screen for riders without Android
   Auto. The riding screen pops up over other apps and the lock screen when a
@@ -154,7 +162,7 @@ Pillion is multi-rider. The person running the server is the admin.
   - **Learning**: how often the first reply offered was the one you sent, the
     notes the AI keeps on how you write (each can be forgotten), and a download
     of your training data
-  - **Apps** and their hours
+  - **Apps**: their hours, and how long the phone keeps their conversations
   - **Calendars**
   - **AI**: the system's, or their own Ollama, Claude, GitHub Models, OpenAI,
     Gemini, Groq, OpenRouter or any OpenAI-compatible service
@@ -275,8 +283,12 @@ keep the admin page off the internet.
   messages are never sent anywhere.
 - Calendar events go to the server only with a message. Events marked private
   reach the AI only as "Private appointment".
+- Conversations are kept **on the phone** only, for each app's keep time
+  (Apps section of the settings page; "nothing" keeps none), then deleted. Only
+  the conversation being answered is sent to the server, with the request. The
+  server keeps a copy only for phones older than 0.9.0, for the same time.
 - The server keeps each rider's rounds (the replies offered, turned down and
-  sent) to learn from. Riders can see what it learned, forget a person's notes,
+  sent, and the conversation as the AI saw it) to learn from. Riders can see what it learned, forget a person's notes,
   or forget everything from their settings page. Removing a rider removes it all.
 - The maps route sent with a message is only time, distance and ETA; the maps
   app doesn't share the destination.
@@ -353,6 +365,10 @@ its app list.
   in `APP_CATALOG` in `server/pillion/config.py`, with no app update.
 - Test Waze's navigation notification (Google Maps is tested).
 - Per-rider usage limits for the system AI.
+
+Bigger ideas for later (voice answers, buddy groups with maps,
+shared routes and quick messages, any vehicle) are in
+[docs/IDEAS.md](docs/IDEAS.md).
 
 ## Licence
 

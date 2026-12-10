@@ -21,8 +21,8 @@ android {
         applicationId = "ca.pillion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.8.1"
+        versionCode = 10
+        versionName = "0.9.0"
     }
 
     signingConfigs {
@@ -57,6 +57,9 @@ android {
         compose = true
         buildConfig = true
     }
+
+    // Unit tests run on the PC: android.util.Log and friends do nothing there.
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 kotlin {

@@ -37,7 +37,7 @@ button.small { padding:4px 10px; font-size:13px; }
 .person.blocked { border-color:#6b2a2a; background:#1f1416; }
 .app { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; margin:6px 0; }
 .app.off { opacity:.55; } .app .name { min-width:150px; font-weight:600; }
-.app input[type=time] { width:auto; padding:4px 6px; } .days { display:flex; gap:3px; }
+.app input[type=time] { width:auto; padding:4px 6px; } .app .keep { margin-left:auto; white-space:nowrap; } .app .keep select { width:auto; padding:4px 6px; } .days { display:flex; gap:3px; }
 .days label { margin:0; } .days input { display:none; }
 .days span { display:inline-block; padding:3px 7px; border-radius:6px; border:1px solid var(--line); font-size:12px; color:var(--dim); cursor:pointer; }
 .days input:checked + span { background:#2f4a6b; color:var(--text); border-color:#4c74a5; }
@@ -113,6 +113,7 @@ button.small { padding:4px 10px; font-size:13px; }
 <section>
   <h2>Apps</h2>
   <p class="hint">Which apps you hear on the road, and when. Messages outside the hours are left alone on the phone. You can also switch apps on and off from the car.</p>
+  <p class="hint"><b>Keep</b>: the phone remembers each conversation for this long, even when you're not riding, so the AI knows what's already been said. It stays on the phone; only the conversation being answered is sent, with the message. Needs Pillion app 0.9.0 or newer.</p>
   <div id="apps"></div>
 </section>
 
@@ -365,9 +366,10 @@ const rid = () => Math.random().toString(36).slice(2, 10);
 
 // ---- apps
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+const KEEP = [[0, "nothing"], [1, "1 hour"], [3, "3 hours"], [12, "12 hours"], [24, "24 hours"], [48, "48 hours"], [72, "72 hours"]];
 function renderApps() {
   $("apps").innerHTML = Object.entries(appCatalog).map(([k, meta]) => {
-    const r = P.apps[k] = Object.assign({on: meta.tested, hours_only: false, days: [0,1,2,3,4], start: "08:00", end: "17:00"}, P.apps[k]);
+    const r = P.apps[k] = Object.assign({on: meta.tested, hours_only: false, days: [0,1,2,3,4], start: "08:00", end: "17:00", keep_hours: 24}, P.apps[k]);
     const set = f => `P.apps['${k}'].${f}`;
     return `<div class="app ${r.on ? "" : "off"}">
       <label class="check" style="margin:0"><input type="checkbox" ${r.on ? "checked" : ""} onchange="${set("on")}=this.checked;renderApps()"> On</label>
@@ -380,6 +382,9 @@ function renderApps() {
         <input type="time" value="${esc(r.end)}" onchange="${set("end")}=this.value;renderApps()">
         ${r.start > r.end ? '<span class="dim">(overnight)</span>' : ""}</span>` :
         `<span class="dim">${r.on ? "any time" : "off"}</span>`}
+      ${r.on ? `<label class="keep" title="How long the phone keeps this app's messages, so the AI sees the whole conversation">Keep
+        <select onchange="${set("keep_hours")}=+this.value">${KEEP.map(([h, t]) =>
+          `<option value="${h}" ${+r.keep_hours === h ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
     </div>`;
   }).join("");
 }

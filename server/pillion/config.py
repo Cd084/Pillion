@@ -74,7 +74,26 @@ if os.environ.get("PILLION_SIM"):
 
 # Per rider and app: on/off, and optionally "only during these hours".
 # days: 0 = Monday ... 6 = Sunday. start > end means overnight (22:00-06:00).
-APP_RULE_DEFAULTS = {"on": True, "hours_only": False, "days": [0, 1, 2, 3, 4], "start": "08:00", "end": "17:00"}
+# keep_hours: how long the phone keeps the app's messages so the AI sees the
+# whole conversation (0 = keep nothing). The server keeps its copy as long.
+KEEP_HOURS = (0, 1, 3, 12, 24, 48, 72)
+APP_RULE_DEFAULTS = {"on": True, "hours_only": False, "days": [0, 1, 2, 3, 4], "start": "08:00", "end": "17:00",
+                     "keep_hours": 24}
+
+
+def keep_hours(prof: dict, key: str) -> int:
+    """How long to keep messages from app [key] for this rider."""
+    v = {**APP_RULE_DEFAULTS, **(prof.get("apps") or {}).get(key, {})}.get("keep_hours")
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return APP_RULE_DEFAULTS["keep_hours"]
+    return min(max(v, 0), max(KEEP_HOURS))
+
+
+def app_key(name: str) -> str | None:
+    """"WhatsApp" -> "whatsapp" (the phone names apps by display name)."""
+    return next((k for k, m in APP_CATALOG.items() if m["name"] == name), None)
 
 PROFILE_DEFAULTS: dict[str, Any] = {
     "id": "",
@@ -120,6 +139,7 @@ def app_rules(prof: dict) -> list[dict]:
     for key, meta in APP_CATALOG.items():
         r = {**APP_RULE_DEFAULTS, **(prof.get("apps") or {}).get(key, {})}
         out.append({"key": key, "name": meta["name"], "packages": meta["packages"], "on": bool(r["on"]),
+                    "keep_hours": keep_hours(prof, key),
                     "hours": {"days": r["days"], "start": r["start"], "end": r["end"]} if r["hours_only"] else None})
     return out
 

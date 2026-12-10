@@ -10,6 +10,7 @@ import ca.pillion.data.PhoneCalendar
 import ca.pillion.data.Server
 import ca.pillion.data.Settings
 import ca.pillion.messages.Conversation
+import ca.pillion.messages.History
 import ca.pillion.messages.Inbox
 import ca.pillion.ride.Ride
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,7 @@ class App : Application() {
     lateinit var rules: AppRules
     lateinit var calendar: PhoneCalendar
     lateinit var inbox: Inbox
+    lateinit var history: History
     lateinit var speaker: Speaker
     lateinit var location: LocationTracker
     lateinit var notifier: Notifier
@@ -50,6 +52,7 @@ class App : Application() {
         server = Server(settings)
         rules = AppRules(this)
         server.onRules = rules::update
+        history = History(this, rules)
         speaker = Speaker(this, settings)
         calendar = PhoneCalendar(this)
         location = LocationTracker(this)

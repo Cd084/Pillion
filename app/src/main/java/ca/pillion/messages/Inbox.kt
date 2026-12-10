@@ -96,6 +96,9 @@ data class Conversation(
     /** "Sarah" or "Sarah in Family". */
     val from: String get() = if (isGroup && title != sender) "$sender in $title" else sender
 
+    /** Who a reply goes to: "Sarah", or "the group Family". */
+    val to: String get() = if (isGroup) "the group ${title.ifBlank { "chat" }}" else sender
+
     companion object { const val LONG_WORDS = 40 }
 }
 
@@ -173,7 +176,7 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
             }
             Step.OFFER -> {
                 val r = c.replies.getOrNull(c.pick) ?: return present(id)
-                if (yes) send(id, r.text)?.let { Outcome.Ended("Couldn't send: $it") } ?: Outcome.Sent(c.sender, r.text)
+                if (yes) send(id, r.text)?.let { Outcome.Ended("Couldn't send: $it") } ?: Outcome.Sent(c.to, r.text)
                 else {
                     val rejected = c.rejected + r.text
                     when {
@@ -235,9 +238,11 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
         jobs[id] = scope.launch {
             val c = get(id) ?: return@launch
             val first = c.round == 1 && c.answers.isEmpty()
+            // The whole conversation the phone kept, else what the notification carried.
+            val kept = app.history.lines(c.id)
             val req = SuggestRequest(
                 app = c.app, conversation = c.title, sender = c.sender, is_group = c.isGroup,
-                messages = c.lines, location = app.location.fix(), answers = c.answers,
+                messages = kept.ifEmpty { c.lines }, history = kept.isNotEmpty(), location = app.location.fix(), answers = c.answers,
                 calendar = app.calendar.events(app.settings.hiddenCalendars),
                 stage = if (first) "first" else "next", rejected = c.rejected, close_to = c.closeTo,
                 must_reply = c.asked >= ReplyFlow.MAX_QUESTIONS,
@@ -278,6 +283,7 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
                 return "${c.app} no longer accepts this reply"
             }
         }
+        app.history.sent(c.id, text)
         scope.launch { app.server.sent(c.app, c.title, text) }
         dismiss(id)
         return null
@@ -292,8 +298,12 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
 /** Everything Pillion says, in one place. */
 object Speech {
     /** "New message from Sarah on WhatsApp. Would you like to listen to it?" */
-    fun announce(c: Conversation) =
-        "New ${if (c.isLong) "long " else ""}message from ${c.from} on ${c.app}. Would you like to listen to it?"
+    fun announce(c: Conversation): String {
+        val named = c.isGroup && c.title != c.sender
+        val what = "New ${if (c.isLong) "long " else ""}${if (c.isGroup && !named) "group " else ""}message"
+        val who = if (named) "${c.sender} in the group ${c.title}" else c.sender
+        return "$what from $who on ${c.app}. Would you like to listen to it?"
+    }
 
     /** "Sarah says: ..." (everything since the rider last wrote) */
     fun message(c: Conversation) = "${c.from} says: ${c.newText}"
@@ -324,7 +334,8 @@ object Speech {
         Step.OFFER -> {
             val r = c.replies.getOrNull(c.pick)
             val lead = if (c.pick == 0 && c.round > 1 && !again) "New replies. " else ""
-            if (r == null) "No reply." else "${lead}Reply ${ord(c.pick)}: ${r.text.trim()} … Send it?"
+            val to = if (c.isGroup) ", to the whole group" else ""
+            if (r == null) "No reply." else "${lead}Reply ${ord(c.pick)}$to: ${r.text.trim()} … Send it?"
         }
         Step.CLOSE -> {
             val all = if (again) c.replies.mapIndexed { i, r -> "Reply ${ord(i)} was: ${r.text.trim()}" }.joinToString(" … ") + " … " else ""
@@ -342,7 +353,7 @@ object Speech {
             else -> if (c.replies.size == 1) "Hear the reply?" else "Hear the replies?"
         }
         Step.WAIT -> if (c.phase == Phase.FAILED) "No replies. Try again?" else "One moment…"
-        Step.OFFER -> "Send reply ${c.pick + 1}? ${c.replies.getOrNull(c.pick)?.label ?: ""}"
+        Step.OFFER -> "Send reply ${c.pick + 1}${if (c.isGroup) " to the group" else ""}? ${c.replies.getOrNull(c.pick)?.label ?: ""}"
         Step.CLOSE -> if (c.replies.size > 1) "Was either close?" else "Was it close?"
         Step.WHICH -> "Was the first one closer?"
         Step.QUESTION -> q(c.question?.text ?: "")

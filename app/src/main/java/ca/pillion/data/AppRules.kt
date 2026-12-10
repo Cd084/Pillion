@@ -21,6 +21,8 @@ data class AppRule(
     val packages: List<String>,
     val on: Boolean,
     val hours: Hours? = null,
+    /** Hours the phone keeps this app's conversations (0 = none). */
+    val keep_hours: Int = 24,
 ) {
     /** True when the app is on but it's outside its hours right now. */
     fun outsideHours(now: LocalDateTime = LocalDateTime.now()): Boolean {

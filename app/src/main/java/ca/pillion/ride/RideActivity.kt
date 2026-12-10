@@ -193,7 +193,7 @@ class RideActivity : ComponentActivity() {
         val detail = app.ride.detail(c).takeIf { it != "${c.from} · ${c.app}" } ?: ""
         // The car heading carries the reply's label (its tiles can't show the text);
         // here the whole reply is right under it, so just ask.
-        val question = if (c.step == Step.OFFER && detail.isNotBlank()) "Send reply ${c.pick + 1}?"
+        val question = if (c.step == Step.OFFER && detail.isNotBlank()) "Send reply ${c.pick + 1}${if (c.isGroup) " to the group" else ""}?"
                        else Speech.screen(c)
         Answer(
             from = "${c.from} · ${c.app}" + if (others > 0) "   ·   $others more waiting" else "",

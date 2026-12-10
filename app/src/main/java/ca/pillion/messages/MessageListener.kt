@@ -17,6 +17,10 @@ import ca.pillion.data.ChatLine
 class MessageListener : NotificationListenerService() {
 
     private val lastSeen = mutableMapOf<String, String>()
+    /** Notification key -> conversation id. The copy Android hands over when a
+     *  notification is removed is cut down (no conversation title), so the
+     *  conversation is remembered when it's posted. */
+    private val convOf = mutableMapOf<String, String>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val app = application as App
@@ -24,23 +28,29 @@ class MessageListener : NotificationListenerService() {
             runCatching { Navigation.posted(sbn.packageName, sbn.notification) }
             return
         }
-        if (!app.active && !app.checkCar()) return
-        // Only apps this rider has switched on, and only inside their hours.
-        val appName = app.rules.readNow(sbn.packageName) ?: return
+        // Only apps this rider has switched on.
+        val rule = app.rules.ruleFor(sbn.packageName)?.takeIf { it.on } ?: return
         val n0 = sbn.notification.extras
-        // Blocked people: drop before anything is read, announced or sent.
+        // Blocked people: drop before anything is kept, read, announced or sent.
         if (app.rules.isBlocked(n0.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "",
                 n0.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() ?: "")) return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         try {
-            val conv = parse(appName, sbn.packageName, n) ?: return
+            val conv = parse(rule.name, sbn.packageName, n) ?: return
+            if (app.rules.isBlocked(conv.sender, conv.title)) return
+            convOf[sbn.key] = conv.id
+            // Keep the conversation even when not riding, so the AI knows what
+            // was said in between.
+            app.history.record(conv.id, sbn.packageName, conv.isGroup, conv.lines)
+            if (!app.active && !app.checkCar()) return
+            // Read it only inside the app's hours.
+            if (!rule.readNow()) return
             val newest = conv.lines.last()
             val sig = "${newest.ts}|${newest.text}"
             if (lastSeen[conv.id] == sig) return // same notification re-posted
             lastSeen[conv.id] = sig
             if (newest.me) return // our own reply echoed back
-            if (app.rules.isBlocked(conv.sender, conv.title)) return
             Log.i(TAG, "message in ${conv.id}")
             app.inbox.incoming(conv)
         } catch (e: Exception) {
@@ -48,8 +58,14 @@ class MessageListener : NotificationListenerService() {
         }
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (sbn.packageName in Navigation.APPS) Navigation.removed(sbn.packageName, sbn.notification)
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
+        if (sbn.packageName in Navigation.APPS) { Navigation.removed(sbn.packageName, sbn.notification); return }
+        val id = convOf.remove(sbn.key) ?: return
+        // Tapped, or the app cleared it because the chat was opened: the rider
+        // read it on the phone (and may have replied there, unseen by us).
+        // Swiped away (REASON_CANCEL) doesn't count: probably not answered.
+        if (reason != REASON_CLICK && reason != REASON_APP_CANCEL) return
+        (application as App).history.readOnPhone(id)
     }
 
     private fun parse(appName: String, pkg: String, n: Notification): Conversation? {
@@ -64,7 +80,10 @@ class MessageListener : NotificationListenerService() {
                 val me = m.person == null || (who != null && who == myName)
                 ChatLine(sender = if (me) "me" else who ?: "", text = m.text?.toString() ?: "", ts = m.timestamp, me = me)
             }.filter { it.text.isNotBlank() }
-            isGroup = style.isGroupConversation
+            // Older apps don't always set the flag: more than one other person
+            // writing in the chat makes it a group too.
+            isGroup = style.isGroupConversation ||
+                lines.filter { !it.me }.map { it.sender }.distinct().size > 1
             title = style.conversationTitle?.toString()
                 ?: lines.lastOrNull { !it.me }?.sender
                 ?: n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return null
