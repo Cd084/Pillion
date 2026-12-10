@@ -21,8 +21,8 @@ android {
         applicationId = "ca.pillion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.10.0"
+        versionCode = 12
+        versionName = "0.11.0"
     }
 
     signingConfigs {
@@ -86,6 +86,11 @@ dependencies {
     // The car screens as a media app (Android Auto still shows sideloaded media apps).
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
+
+    // Buddy groups: draw a group's join QR code, and scan one (Google's scanner:
+    // no camera permission, the scanning screen is Play services').
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
 }

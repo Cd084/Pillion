@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.util.Log
 import androidx.car.app.connection.CarConnection
+import ca.pillion.buddies.Buddies
 import ca.pillion.data.AppRules
 import ca.pillion.data.ChatLine
 import ca.pillion.data.PhoneCalendar
@@ -35,6 +36,7 @@ class App : Application() {
     lateinit var location: LocationTracker
     lateinit var notifier: Notifier
     lateinit var ride: Ride
+    lateinit var buddies: Buddies
 
     private val _carConnected = MutableStateFlow(false)
     val carConnected: StateFlow<Boolean> = _carConnected
@@ -58,7 +60,9 @@ class App : Application() {
         location = LocationTracker(this)
         notifier = Notifier(this)
         inbox = Inbox(this, scope)
+        buddies = Buddies(this, scope)
         ride = Ride(this, scope)
+        buddies.start()
         _phoneRide.value = settings.phoneRide
         if (_phoneRide.value) notifier.riding(true)
 
@@ -104,6 +108,7 @@ class App : Application() {
     private var heartbeat: Job? = null
 
     fun updateRiding() {
+        if (::buddies.isInitialized) buddies.wake() // long poll on the road, slow checks off it
         server.mode = when {
             _carConnected.value -> "car"
             _phoneRide.value -> "phone"

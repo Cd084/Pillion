@@ -116,6 +116,20 @@ The screenshots show made-up people.
   you sent.
 - **Sends replies** through the messaging app's own notification reply, the same
   way a smartwatch does. Nothing is sent without a YES.
+- **Buddy groups** for travelling together. Start a group in the Pillion app
+  (**Buddy groups**) or on your settings page: name it and set its messages,
+  then send buddies its 4-digit code (by text, email, anything) or let them scan
+  its QR code with Pillion. Buddies need to be users on the same Pillion server;
+  up to 20 per group, joining any time while the group lasts, leaving whenever
+  they like. A group ends 24 hours after its last trip together (two members
+  within 2 km of each other and moving); a new group has 24 hours for its first,
+  or, made ahead of time with a **first ride date**, lasts until the end of that day.
+  Each group sets its own **quick messages** ("Stopping for fuel", "Object on
+  the road", "S.O.S.") and which ones send your position. On the road, the
+  **Group** tab sends one with a tap and a YES (S.O.S. asks twice), and it's read
+  out to everyone else: "Sam in Sunday Ride: Object on the road. Sam is 400
+  metres north of you." Off the road it arrives as a phone notification that
+  opens their position on a map.
 - **Home Assistant buttons**: garage door, lights, scripts, scenes. Each tap
   does the sensible thing, such as opening the garage if it's closed. A button
   can be set to ask YES/NO first.
@@ -293,6 +307,12 @@ keep the admin page off the internet.
 - The server keeps each user's rounds (the replies offered, turned down and
   sent, and the conversation as the AI saw it) to learn from. Users can see what it learned, forget a person's notes,
   or forget everything from their settings page. Removing a user removes it all.
+- Buddy groups: a quick message's position is sent only if that message is
+  marked "with position", only to the group, and the server deletes sent quick
+  messages (and positions) after a day.
+- To tell when a group travels together, phones on the road in a buddy group
+  send their position to your server about once a minute. It's kept in memory
+  only, for 5 minutes, never saved and never shown to anyone.
 - The maps route sent with a message is only time, distance and ETA; the maps
   app doesn't share the destination.
 - Event, home and contact addresses are turned into map points with

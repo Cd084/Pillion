@@ -98,6 +98,15 @@ class PillionMediaService : MediaLibraryService() {
         }
         scope.launch { ride.guardEnded.collect { ride.buttons.value.forEach { b -> session.notifyChildrenChanged(HA_ASK + b.id, 2, null) } } }
         scope.launch { app.rules.rules.collect { r -> changed(APPS, r.size); r.forEach { session.notifyChildrenChanged(APP_ASK + it.key, 2, null) } } }
+        scope.launch { app.buddies.groups.collect { g -> changed(GROUP, g.sumOf { it.messages.size } + 6) } }
+        scope.launch {
+            app.buddies.alerts.collect { a ->
+                changed(MESSAGES, app.inbox.items.value.size + a.size + 3)
+                changed(GROUP, app.buddies.groups.value.sumOf { it.messages.size } + a.size)
+            }
+        }
+        // "Sent to Sunday Ride" shows in the Group tab's heading.
+        scope.launch { ride.card.collect { c -> if (c.id.startsWith("quick")) changed(GROUP, 20) } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
@@ -120,6 +129,7 @@ class PillionMediaService : MediaLibraryService() {
                 folder(MESSAGES, "Messages", icon = tile(R.drawable.ic_chat, Color.TRANSPARENT), childStyle = GRID),
                 folder(HOME, "Home", icon = tile(R.drawable.ic_garage, Color.TRANSPARENT), childStyle = GRID),
                 folder(APPS, "Apps", icon = tile(R.drawable.ic_apps, Color.TRANSPARENT)),
+                folder(GROUP, "Group", icon = tile(R.drawable.ic_group, Color.TRANSPARENT), childStyle = GRID),
             )
             parentId == MESSAGES -> messages()
             parentId.startsWith(CONV) -> conversation(parentId.removePrefix(CONV))
@@ -161,6 +171,22 @@ class PillionMediaService : MediaLibraryService() {
                     )
                 }
             }
+            parentId == GROUP -> groupTiles()
+            // Quick messages ask first, like the Apps rows: opening the question
+            // page changes nothing, only its YES tile sends.
+            parentId.startsWith(QM_ASK) || parentId.startsWith(QM_SURE) -> {
+                val (gid, mid) = parentId.substringAfter(':').split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                val g = app.buddies.group(gid)
+                val q = g?.messages?.firstOrNull { it.id == mid }
+                if (g == null || q == null) listOf(stale()) else {
+                    val sure = parentId.startsWith(QM_SURE)
+                    val heading = ride.quickQuestion(g, q, sure)
+                    val yes = if (q.sos && !sure) folder("$QM_SURE$gid:$mid", "YES, S.O.S.", null, tile(R.drawable.ic_warning, RED), heading, GRID)
+                              else tap("$QM_YES$gid:$mid", "YES, send", tile(R.drawable.ic_check, if (q.sos) RED else GREEN), heading,
+                                       sub = if (q.position) "With your position" else null)
+                    listOf(yes, tap(QM_NO + gid, "NO", tile(R.drawable.ic_close, SLATE), heading, sub = "Don't send"))
+                }
+            }
             // Android Auto won't let an app go back a page, so a page opened by a
             // message tap doubles as the main screen: messages, then Home buttons.
             parentId.startsWith(TAP) -> when (val tab = pageAfter(parentId)) {
@@ -170,6 +196,27 @@ class PillionMediaService : MediaLibraryService() {
                 else -> children(tab)
             }
             else -> emptyList()
+        }
+    }
+
+    /** Buddies' quick messages from the last few minutes: tap to hear again. */
+    private fun alertTiles(): List<MediaItem> = app.buddies.alerts.value.take(3).map { m ->
+        val where = ca.pillion.buddies.Buddies.where(m, app.location.fix())
+        tap("$BUDDY${m.id}", "${m.from}: ${m.text}", tile(if (m.sos) R.drawable.ic_warning else R.drawable.ic_group,
+            if (m.sos) RED else AMBER), group = "From your buddies", sub = listOfNotNull(m.group, where).joinToString(" · "))
+    }
+
+    /** Each group's quick messages as tiles; S.O.S. in red. */
+    private fun groupTiles(): List<MediaItem> {
+        val groups = app.buddies.groups.value
+        if (groups.isEmpty()) return listOf(playable(NOTHING, "No buddy groups", "Start or join one in the Pillion app (Buddy groups)"))
+        val sent = ride.card.value.takeIf { it.id.startsWith("quick") }
+        return alertTiles() + groups.flatMap { g ->
+            val heading = if (sent != null && (sent.title.endsWith(g.name) || groups.size == 1)) "${g.name} · ${sent.title}" else g.name
+            g.messages.map { q ->
+                folder("$QM_ASK${g.id}:${q.id}", q.text, if (q.position) "+ your position" else null,
+                    tile(if (q.sos) R.drawable.ic_warning else R.drawable.ic_group, if (q.sos) RED else BLUE), heading, GRID)
+            }
         }
     }
 
@@ -207,6 +254,7 @@ class PillionMediaService : MediaLibraryService() {
         val a = actionOf(tapId)
         return when {
             a.startsWith(APP) || a.startsWith(APP_KEEP) -> APPS
+            a.startsWith(QM_YES) || a.startsWith(QM_NO) -> GROUP
             listOf(HA, HA_YES, HA_NO).any { a.startsWith(it) } -> HOME
             else -> MESSAGES
         }
@@ -250,9 +298,9 @@ class PillionMediaService : MediaLibraryService() {
     /** The newest message's question as big tiles; older ones as tiles below. */
     private fun messages(main: Boolean = false): List<MediaItem> {
         val all = app.inbox.items.value
-        if (all.isEmpty()) return listOf(tap(NOTHING, "No messages waiting", tile(R.drawable.ic_chat, SLATE),
+        if (all.isEmpty()) return alertTiles() + listOf(tap(NOTHING, "No messages waiting", tile(R.drawable.ic_chat, SLATE),
             group = if (main) "Messages" else null, sub = "New ones are announced as they arrive"))
-        val out = conversation(all.first().id).toMutableList()
+        val out = (alertTiles() + conversation(all.first().id)).toMutableList()
         all.drop(1).forEach { c ->
             out += folder(CONV + c.id, "${c.from} · ${c.app}", c.latest, tile(R.drawable.ic_chat, BLUE),
                 group = "Also waiting", childStyle = GRID)
@@ -277,8 +325,8 @@ class PillionMediaService : MediaLibraryService() {
         return out
     }
 
-    private fun isFolder(id: String) = id in setOf(ROOT, MESSAGES, HOME, APPS) ||
-        listOf(CONV, HA_ASK, APP_ASK, TAP).any { id.startsWith(it) }
+    private fun isFolder(id: String) = id in setOf(ROOT, MESSAGES, HOME, APPS, GROUP) ||
+        listOf(CONV, HA_ASK, APP_ASK, QM_ASK, QM_SURE, TAP).any { id.startsWith(it) }
 
     private fun stale() = tap(NOTHING, "This has changed", tile(R.drawable.ic_repeat, SLATE), sub = "Go back for the latest")
 
@@ -300,6 +348,9 @@ class PillionMediaService : MediaLibraryService() {
             HA_NO -> ride.leave(rest)
             APP -> ride.toggleApp(rest)
             APP_KEEP -> {} // left as it is
+            QM_YES -> rest.split(":", limit = 2).let { (gid, mid) -> ride.sendQuick(gid, mid) }
+            QM_NO -> ride.quickNotSent()
+            BUDDY -> rest.toLongOrNull()?.let { ride.buddyAgain(it) }
             else -> ride.again()
         }
     }
@@ -391,6 +442,7 @@ class PillionMediaService : MediaLibraryService() {
         const val MESSAGES = "messages"
         const val HOME = "home"
         const val APPS = "apps"
+        const val GROUP = "group"
         /** Tap pages asked for within this of each other are a prefetch, not taps. */
         const val PREFETCH_WINDOW_MS = 500L
         const val NOTHING = "nothing:"
@@ -407,6 +459,12 @@ class PillionMediaService : MediaLibraryService() {
         const val APP = "app:"
         const val APP_ASK = "appq:"    // appq:<key>, the "Turn WhatsApp off?" page
         const val APP_KEEP = "appk:"   // NO on that page: leave it as it is
+        const val QM_ASK = "qma:"      // qma:<group>:<message>, "Send Stopping for fuel to Sunday Ride?"
+        const val QM_SURE = "qms:"     // S.O.S.: "Are you sure?"
+        const val QM_YES = "qmy:"      // qmy:<group>:<message>, send it
+        const val QM_NO = "qmn:"
+        const val BUDDY = "bud:"       // bud:<id>, a buddy's message: say it again
+        private val AMBER = 0xFFB45309.toInt()
 
         /** YES / NO from a controller (the PC test rig's head unit, steering-wheel apps). */
         val CMD_YES = SessionCommand("ca.pillion.YES", Bundle.EMPTY)

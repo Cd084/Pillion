@@ -42,24 +42,6 @@ for convoys of several vehicles.
   only about 9 stops, so long routes may need splitting.
 - Combined with buddy positions: who's ahead, who's behind, who's off the route.
 
-## Quick messages to the group
-
-Predefined messages sent to the whole group in about one tap, read aloud to
-everyone else. Each buddy group sets its own list for its trip and
-surroundings, so everyone in the group knows what each message means before
-it's ever used. Examples:
-
-- "I've been pulled over by the police"
-- "Object on the road, watch out"
-- "Stopping for fuel"
-- "S.O.S.!!!", which includes your position
-
-Notes:
-
-- An accidental S.O.S. would be bad, so it needs a confirm or a long press.
-- S.O.S. could also text an emergency contact by SMS. It must be clear that
-  this does not replace calling emergency services.
-
 ## More
 
 More ideas still to come.
@@ -69,3 +51,8 @@ More ideas still to come.
 - Full message history, kept on the phone per app (0.9.0).
 - Any vehicle, not just motorbikes: neutral wording everywhere and a vehicle
   type in About you (0.10.0).
+- Buddy groups (0.11.0): made in the app or on the web with a name and
+  per-group quick messages (optionally with the sender's position), joined with
+  a 4-digit code or QR code, up to 20 people, ending 24 hours after the last trip
+  together (or after the end of its first ride date). Shared routes will be set
+  by the group's creator in the same place. The map and shared routes build on these.

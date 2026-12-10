@@ -1,0 +1,375 @@
+package ca.pillion.buddies
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ca.pillion.App
+import ca.pillion.data.BuddyGroup
+import ca.pillion.data.QuickDraft
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Buddy groups on the phone: start one (name and quick messages), invite
+ * buddies with its 4-digit code or QR code, join one, change, leave or end it.
+ * Also opens for pillion://join/1234 links (a group's QR code scanned with the
+ * phone's camera).
+ */
+class GroupsActivity : ComponentActivity() {
+    private val app get() = application as App
+
+    /** What's on screen. */
+    private sealed interface Page {
+        data object List : Page
+        /** Making a group ([id] null) or changing one. */
+        data class Edit(val id: String?) : Page
+        data class Invite(val id: String) : Page
+        data class JoinLink(val code: String) : Page
+    }
+
+    private var page by mutableStateOf<Page>(Page.List)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Debug builds only: the PC test rig drives this screen on a locked phone.
+        if (ca.pillion.BuildConfig.DEBUG) { setShowWhenLocked(true); setTurnScreenOn(true) }
+        linkCode(intent)?.let { page = Page.JoinLink(it) }
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFF5A524), onPrimary = Color.Black)) {
+                Surface(Modifier.fillMaxSize()) { Screen() }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        linkCode(intent)?.let { page = Page.JoinLink(it) }
+    }
+
+    private fun linkCode(i: Intent?): String? {
+        val u = i?.data ?: return null
+        if (u.scheme != "pillion" || u.host != "join") return null
+        return codeOf(u.toString())
+    }
+
+    @Composable
+    private fun Screen() {
+        val groups by app.buddies.groups.collectAsState()
+        var error by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(Unit) { app.buddies.refresh() }
+        BackHandler(page != Page.List) { page = Page.List; error = "" }
+
+        /** Run a server call; on failure show why. */
+        fun act(block: suspend () -> Unit) {
+            if (busy) return
+            busy = true; error = ""
+            scope.launch {
+                try { block() } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    error = e.message ?: "Couldn't reach the server"
+                } finally { busy = false }
+            }
+        }
+
+        Column(
+            Modifier.safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Buddy groups", style = MaterialTheme.typography.headlineMedium)
+            if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B))
+            when (val p = page) {
+                Page.List -> ListPage(groups, ::act)
+                is Page.Edit -> EditPage(groups.firstOrNull { it.id == p.id }, ::act)
+                is Page.Invite -> groups.firstOrNull { it.id == p.id }?.let { InvitePage(it, ::act) } ?: LaunchedEffect(p) { page = Page.List }
+                is Page.JoinLink -> {
+                    Text("Join the buddy group with code ${p.code}?", style = MaterialTheme.typography.titleLarge)
+                    Text("Everyone in it hears the quick messages you send, and you hear theirs. You can leave whenever you like.",
+                        color = Color.Gray)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button({ act { app.buddies.join(p.code); page = Page.List } }) { Text("Join") }
+                        OutlinedButton({ page = Page.List }) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ListPage(groups: List<BuddyGroup>, act: (suspend () -> Unit) -> Unit) {
+        Text("Quick messages (\"Stopping for fuel\", \"S.O.S.\") for people travelling together. Buddies need to be users on your Pillion server.",
+            color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        if (app.settings.serverUrl.isBlank()) {
+            Text("Connect to your Pillion server first (on the main screen).", color = Color(0xFFFF6B6B)); return
+        }
+        Button({ page = Page.Edit(null) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Start a group", fontSize = 18.sp) }
+        var code by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f),
+                label = { Text("Join with a code") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+            Button({ act { app.buddies.join(code); code = "" } }, enabled = code.length == 4) { Text("Join") }
+        }
+        OutlinedButton({ scan(act) }, Modifier.fillMaxWidth()) { Text("Scan a QR code") }
+
+        if (groups.isEmpty()) Text("You're not in any buddy groups.", color = Color.Gray)
+        groups.forEach { g ->
+            Card { Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(g.name, style = MaterialTheme.typography.titleLarge)
+                Text(g.members.joinToString(", ") { it.name + if (it.me) " (you)" else "" } +
+                    "  ·  ${g.members.size} of ${g.max_members}", color = Color.LightGray)
+                Text(endsText(g, android.text.format.DateFormat.is24HourFormat(this@GroupsActivity)), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                Text("${g.messages.size} quick messages" + if (g.owner) " · you started it" else "",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ page = Page.Invite(g.id) }) { Text("Invite") }
+                    if (g.owner) OutlinedButton({ page = Page.Edit(g.id) }) { Text("Change") }
+                    else OutlinedButton({ page = Page.Edit(g.id) }) { Text("Messages") }
+                }
+                Leave(g, act)
+            } }
+        }
+    }
+
+    @Composable
+    private fun Leave(g: BuddyGroup, act: (suspend () -> Unit) -> Unit) {
+        var sure by remember(g.id) { mutableStateOf<String?>(null) }
+        val me = g.members.firstOrNull { it.me }?.id ?: return
+        when (sure) {
+            null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton({ sure = "leave" }) { Text("Leave") }
+                if (g.owner) TextButton({ sure = "end" }) { Text("End for everyone") }
+            }
+            else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (sure == "end") "End ${g.name} for everyone?" else "Leave ${g.name}?", Modifier.weight(1f))
+                Button({
+                    val what = sure
+                    act { if (what == "end") app.buddies.end(g.id) else app.buddies.remove(g.id, me) }
+                    sure = null
+                }) { Text("Yes") }
+                OutlinedButton({ sure = null }) { Text("No") }
+            }
+        }
+    }
+
+    private fun scan(act: (suspend () -> Unit) -> Unit) {
+        val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(this, opts).startScan()
+            .addOnSuccessListener { b ->
+                val code = codeOf(b.rawValue ?: "")
+                if (code != null && (b.rawValue ?: "").startsWith("pillion://join/")) act { app.buddies.join(code) }
+                else act { throw Exception("That isn't a Pillion buddy group's QR code") }
+            }
+            .addOnFailureListener { e -> act { throw Exception("Couldn't scan: ${e.message}") } }
+    }
+
+    /** One quick message being edited. */
+    private class Draft(text: String, position: Boolean, sos: Boolean, val id: String?) {
+        var text by mutableStateOf(text)
+        var position by mutableStateOf(position)
+        var sos by mutableStateOf(sos)
+    }
+
+    @Composable
+    private fun EditPage(g: BuddyGroup?, act: (suspend () -> Unit) -> Unit) {
+        val mine = g == null || g.owner
+        var name by remember(g?.id) { mutableStateOf(g?.name ?: "") }
+        var first by remember(g?.id) { mutableStateOf(g?.first_ride?.takeIf { it * 1000 > System.currentTimeMillis() }) }
+        val drafts = remember(g?.id) {
+            mutableStateListOf<Draft>().apply {
+                if (g != null) g.messages.forEach { add(Draft(it.text, it.position, it.sos, it.id)) }
+                else DEFAULTS.forEach { add(Draft(it.text, it.position, it.sos, null)) }
+            }
+        }
+        if (!mine) {
+            // Members see the messages but only the owner changes them.
+            Text(g!!.name, style = MaterialTheme.typography.titleLarge)
+            g.messages.forEach { m ->
+                Text(m.text + (if (m.sos) "  · S.O.S." else "") + (if (m.position) "  · + your position" else ""))
+            }
+            Text("Only ${g.members.firstOrNull { it.owner }?.name ?: "the person who started the group"} can change them.",
+                color = Color.Gray)
+            OutlinedButton({ page = Page.List }) { Text("Back") }
+            return
+        }
+        Text(if (g == null) "New group" else "Change ${g.name}", style = MaterialTheme.typography.titleLarge)
+        OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Name, e.g. Sunday ride") }, singleLine = true)
+        Text("Quick messages", style = MaterialTheme.typography.titleMedium)
+        Text("Everyone in the group can send these. Tick \"With position\" where buddies should know where you are.",
+            color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        drafts.forEachIndexed { i, d ->
+            Card { Column(Modifier.padding(10.dp)) {
+                OutlinedTextField(d.text, { d.text = it.take(80) }, Modifier.fillMaxWidth(), singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(d.position || d.sos, { d.position = it }, enabled = !d.sos)
+                    Text("With position")
+                    Spacer(Modifier.size(8.dp))
+                    Checkbox(d.sos, { d.sos = it; if (it) d.position = true })
+                    Text("S.O.S.")
+                    Spacer(Modifier.weight(1f))
+                    TextButton({ drafts.removeAt(i) }) { Text("Remove") }
+                }
+            } }
+        }
+        if (drafts.size < MAX_MESSAGES) OutlinedButton({ drafts.add(Draft("", false, false, null)) }) { Text("Add a message") }
+        Text("First ride (optional)", style = MaterialTheme.typography.titleMedium)
+        Text("Making the group ahead of time? It's kept at least until the end of this day, then until 24 hours after the last trip together.",
+            color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(first?.let { dateText(it) } ?: "No date", Modifier.weight(1f))
+            OutlinedButton({ pickDate(first) { first = it } }) { Text(if (first == null) "Pick a date" else "Change") }
+            if (first != null) TextButton({ first = null }) { Text("Clear") }
+        }
+        if (g != null) {
+            Text("People", style = MaterialTheme.typography.titleMedium)
+            g.members.forEach { m ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.name + if (m.me) " (you)" else "", Modifier.weight(1f))
+                    if (!m.me) TextButton({ act { app.buddies.remove(g.id, m.id) } }) { Text("Remove") }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button({
+                val msgs = drafts.filter { it.text.isNotBlank() }.map { QuickDraft(it.text.trim(), it.position || it.sos, it.sos, it.id) }
+                act {
+                    if (g == null) page = Page.Invite(app.buddies.create(name.trim(), msgs, first).id)
+                    else { app.buddies.update(g.id, name.trim(), msgs, firstRide = first ?: 0L); page = Page.List }
+                }
+            }, enabled = drafts.any { it.text.isNotBlank() }) { Text(if (g == null) "Create group" else "Save") }
+            OutlinedButton({ page = Page.List }) { Text("Cancel") }
+        }
+    }
+
+    @Composable
+    private fun InvitePage(g: BuddyGroup, act: (suspend () -> Unit) -> Unit) {
+        Text(g.name, style = MaterialTheme.typography.titleLarge)
+        Text("Join code", color = Color.Gray)
+        Text(g.code, fontSize = 56.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+            letterSpacing = 12.sp, color = MaterialTheme.colorScheme.primary)
+        val qr = remember(g.code) { qrBitmap("pillion://join/${g.code}") }
+        Image(qr.asImageBitmap(), "QR code to join ${g.name}",
+            Modifier.size(260.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(8.dp))
+        Text("Send the code by text, email or anything else: buddies open Pillion, tap Buddy groups, and enter it under Join with a code. " +
+            "Or they tap Scan a QR code and point their phone at this screen.", color = Color.Gray)
+        Button({ share(g) }, Modifier.fillMaxWidth()) { Text("Share the code…") }
+        if (g.owner) OutlinedButton({ act { app.buddies.update(g.id, newCode = true) } }, Modifier.fillMaxWidth()) {
+            Text("New code (the old one stops working)")
+        }
+        Text("${g.members.size} of ${g.max_members} people. ${endsText(g, android.text.format.DateFormat.is24HourFormat(this@GroupsActivity))}", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        OutlinedButton({ page = Page.List }) { Text("Done") }
+    }
+
+    /** A date picker from today to 60 days ahead; gives the end of the picked day (unix seconds). */
+    private fun pickDate(current: Long?, picked: (Long) -> Unit) {
+        val c = java.util.Calendar.getInstance().apply { if (current != null) timeInMillis = current * 1000 }
+        android.app.DatePickerDialog(this, { _, y, m, d ->
+            val end = java.util.Calendar.getInstance().apply { set(y, m, d, 23, 59, 59) }
+            picked(end.timeInMillis / 1000)
+        }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = System.currentTimeMillis() - 1000
+            datePicker.maxDate = System.currentTimeMillis() + 59L * 86_400_000
+        }.show()
+    }
+
+    private fun share(g: BuddyGroup) {
+        val text = "Join my Pillion buddy group \"${g.name}\": in the Pillion app tap Buddy groups, Join with a code, and enter ${g.code}."
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "Pillion buddy group ${g.name}")
+            .putExtra(Intent.EXTRA_TEXT, text), "Share the join code"))
+    }
+
+    companion object {
+        private const val MAX_MESSAGES = 12
+
+        /** The usual quick messages a new group starts with (the server has the same). */
+        val DEFAULTS = listOf(
+            QuickDraft("Stopping for fuel"),
+            QuickDraft("Need a break"),
+            QuickDraft("Object on the road, watch out", position = true),
+            QuickDraft("Police ahead", position = true),
+            QuickDraft("I've been pulled over by the police", position = true),
+            QuickDraft("Running late, go on without me"),
+            QuickDraft("S.O.S. I need help", position = true, sos = true),
+        )
+
+        /** "pillion://join/1234", "12 34" -> "1234"; null if it isn't 4 digits. */
+        fun codeOf(s: String): String? = s.filter(Char::isDigit).takeLast(4).takeIf { it.length == 4 }
+
+        /** "No trip together yet; ends Sun 14:05 unless two of you travel together before then (within 2 km, moving)." */
+        fun endsText(g: BuddyGroup, h24: Boolean = true): String {
+            val f = SimpleDateFormat(if (h24) "EEE HH:mm" else "EEE h:mm a", Locale.getDefault())
+            val trip = g.last_trip?.let { "Last trip together ${f.format(Date(it * 1000))}" } ?: "No trip together yet"
+            val first = g.first_ride?.takeIf { g.last_trip == null && it * 1000 > System.currentTimeMillis() }
+                ?.let { "First ride ${dateText(it)}. " } ?: ""
+            return "$first$trip; ends ${f.format(Date(g.ends * 1000))} unless two of you travel together before then (within 2 km, moving)."
+        }
+
+        /** "Sun 13 Dec" */
+        fun dateText(ts: Long): String = SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(ts * 1000))
+
+        fun qrBitmap(text: String, size: Int = 512): Bitmap {
+            val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.MARGIN to 1))
+            val px = IntArray(size * size) { i -> if (m[i % size, i / size]) 0xFF111418.toInt() else 0xFFFFFFFF.toInt() }
+            return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+        }
+    }
+}

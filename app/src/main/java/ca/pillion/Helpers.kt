@@ -171,6 +171,8 @@ class Notifier(private val context: Context) {
                 setSound(null, null) // we speak instead
             })
         m.createNotificationChannel(NotificationChannel(RIDING_CHANNEL, "Road mode", NotificationManager.IMPORTANCE_LOW))
+        // Buddies' quick messages when not on the road: these do make a sound.
+        m.createNotificationChannel(NotificationChannel(BUDDY_CHANNEL, "Buddy messages", NotificationManager.IMPORTANCE_HIGH))
         m.createNotificationChannel(
             NotificationChannel(POPUP_CHANNEL, "Road screen pop-up", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null)
@@ -247,6 +249,27 @@ class Notifier(private val context: Context) {
 
     fun clearPopUp() = nm.cancel(POPUP_ID)
 
+    /** A buddy's quick message while not on the road. Tapping it opens their
+     *  position in a maps app when it came with one. */
+    @SuppressLint("MissingPermission")
+    fun buddy(m: ca.pillion.data.BuddyMsg, where: String?) {
+        if (!allowed()) return
+        val open = if (m.lat != null && m.lon != null)
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:${m.lat},${m.lon}?q=${m.lat},${m.lon}(${android.net.Uri.encode(m.from)})"))
+        else Intent(context, ca.pillion.MainActivity::class.java)
+        val tap = android.app.PendingIntent.getActivity(context, m.id.toInt(), open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify("buddy", m.id.toInt(), NotificationCompat.Builder(context, BUDDY_CHANNEL)
+            .setSmallIcon(if (m.sos) R.drawable.ic_warning else R.drawable.ic_group)
+            .setContentTitle(if (m.sos) "S.O.S. from ${m.from} · ${m.group}" else "${m.from} · ${m.group}")
+            .setContentText(m.text + (where?.let { " · $it" } ?: if (m.lat != null) " · tap for their position" else ""))
+            .setCategory(if (m.sos) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .build())
+    }
+
     private fun allowed() =
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
@@ -256,6 +279,7 @@ class Notifier(private val context: Context) {
         const val CHANNEL = "riding"
         const val RIDING_CHANNEL = "riding_on"
         const val POPUP_CHANNEL = "riding_popup"
+        const val BUDDY_CHANNEL = "buddies"
         const val RIDING_ID = 7001
         const val POPUP_ID = 7002
     }

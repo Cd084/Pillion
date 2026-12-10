@@ -26,7 +26,7 @@ import segno
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import agenda, ai, config, ha, learn, ride
+from . import agenda, ai, config, groups, ha, learn, ride
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("pillion")
@@ -541,6 +541,168 @@ async def sent(body: dict, request: Request, auth: tuple = Depends(phone_auth)):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- buddy groups
+
+_quick_event = asyncio.Event()
+QUICK_FRESH_MS = 30 * 60_000   # older quick messages aren't read out to a phone that was away
+JOIN_TRIES = 8                 # wrong join codes allowed per user per 10 minutes
+
+
+def _wake_quick() -> None:
+    """A quick message was sent: wake every phone waiting on /api/groups/inbox."""
+    global _quick_event
+    ev, _quick_event = _quick_event, asyncio.Event()
+    ev.set()
+
+
+_join_tries: dict[str, deque] = defaultdict(deque)
+
+
+def _group_call(f, *args):
+    try:
+        return f(*args)
+    except groups.GroupError as e:
+        raise HTTPException(409, str(e))
+
+
+def _join(cfg: dict, prof: dict, code: str) -> dict:
+    """Join with a code. A few wrong codes in a row and it waits, so codes
+    can't be guessed."""
+    q = _join_tries[prof["id"]]
+    while q and q[0] < time.time() - 600:
+        q.popleft()
+    if len(q) >= JOIN_TRIES:
+        raise HTTPException(429, "too many wrong codes, try again in a few minutes")
+    try:
+        g = groups.join(cfg, prof["id"], code)
+    except groups.GroupError as e:
+        q.append(time.time())
+        raise HTTPException(409, str(e))
+    log.info("%s joined buddy group %s", prof["name"], g["name"])
+    return g
+
+
+def _create(cfg: dict, prof: dict, body: dict) -> dict:
+    g = _group_call(groups.create, cfg, prof["id"], body.get("name") or "", body.get("messages"),
+                    body.get("first_ride"))
+    log.info("%s started buddy group %s", prof["name"], g["name"])
+    return g
+
+
+def _end(prof: dict, gid: str) -> dict:
+    name = _group_call(groups.end, prof["id"], gid)
+    log.info("%s ended buddy group %s", prof["name"], name)
+    return {"ok": True}
+
+
+def join_qr(code: str) -> str:
+    """The QR code for joining: pillion://join/1234 (the Pillion app scans it,
+    or the phone's camera hands it to the app)."""
+    buf = io.BytesIO()
+    segno.make(f"pillion://join/{code}", error="m").save(buf, kind="svg", scale=6, border=2,
+                                                          dark="#111418", light="#ffffff", xmldecl=False)
+    return buf.getvalue().decode()
+
+
+@app.on_event("startup")
+async def _expire_groups() -> None:
+    """Buddy groups end a day after their last trip together."""
+    async def loop():
+        while True:
+            try:
+                for name in groups.expire():
+                    log.info("buddy group %s ended: no trip together for a day", name)
+            except Exception as e:
+                log.warning("ending old buddy groups failed: %r", e)
+            await asyncio.sleep(300)
+    asyncio.create_task(loop())
+
+
+@app.get("/api/groups")
+async def phone_groups(auth: tuple = Depends(phone_auth)):
+    """The user's buddy groups, their quick messages and join codes."""
+    cfg, prof = auth
+    return {"groups": groups.mine(cfg, prof["id"])}
+
+
+@app.post("/api/groups")
+async def phone_group_create(body: dict, auth: tuple = Depends(phone_auth)):
+    """body: {name, messages: [{text, position, sos}], first_ride} (messages left out: the
+    usual ones; first_ride: the end of the first ride's day, unix seconds, or left out)."""
+    return _create(*auth, body)
+
+
+@app.post("/api/groups/join")
+async def phone_group_join(body: dict, auth: tuple = Depends(phone_auth)):
+    """body: {code}: the 4 digits, or what the QR code says."""
+    return _join(*auth, str(body.get("code") or ""))
+
+
+@app.post("/api/groups/here")
+async def phone_group_here(body: dict, auth: tuple = Depends(phone_auth)):
+    """A phone on the road, about once a minute: {lat, lon, speed} (m/s). Kept
+    in memory for a few minutes to tell when buddies travel together; never saved."""
+    together = groups.here(auth[1]["id"], body.get("lat"), body.get("lon"), body.get("speed"))
+    return {"together": together}
+
+
+@app.put("/api/groups/{gid}")
+async def phone_group_update(gid: str, body: dict, auth: tuple = Depends(phone_auth)):
+    """body: {name?, messages?, first_ride? (0: none), new_code?}. Only the group's owner."""
+    cfg, prof = auth
+    return _group_call(groups.update, cfg, prof["id"], gid, body)
+
+
+@app.delete("/api/groups/{gid}")
+async def phone_group_end(gid: str, auth: tuple = Depends(phone_auth)):
+    """The owner ends the group for everyone."""
+    return _end(auth[1], gid)
+
+
+@app.delete("/api/groups/{gid}/members/{who}")
+async def phone_group_remove(gid: str, who: str, auth: tuple = Depends(phone_auth)):
+    """Leave (who = your own id), or the owner removes someone."""
+    cfg, prof = auth
+    _group_call(groups.remove_member, cfg, prof["id"], gid, who)
+    return {"ok": True}
+
+
+@app.post("/api/groups/{gid}/send")
+async def phone_group_send(gid: str, body: dict, auth: tuple = Depends(phone_auth)):
+    """body: {message: id, lat, lon}. The position is only kept if the quick
+    message says it goes with it."""
+    cfg, prof = auth
+    try:
+        out = groups.send(cfg, prof["id"], gid, str(body.get("message") or ""), body.get("lat"), body.get("lon"))
+    except groups.GroupError as e:
+        raise HTTPException(409, str(e))
+    log.info("%s sent a quick message to %s", prof["name"], out["group"])
+    _wake_quick()
+    return out
+
+
+@app.get("/api/groups/inbox")
+async def phone_group_inbox(after: int = -1, wait: float = 25, auth: tuple = Depends(phone_auth)):
+    """Quick messages from the user's buddies after message id [after]. Waits up
+    to [wait] seconds for one to arrive (long poll), so they reach a phone on
+    the road within a second. after=-1: a phone starting fresh."""
+    cfg, prof = auth
+    wait = max(0.0, min(float(wait), 55.0))  # under Cloudflare's 100 s limit
+    deadline = time.monotonic() + wait
+    while True:
+        ev = _quick_event
+        last = groups.latest_id()
+        msgs = [m for m in groups.inbox(prof["id"], max(after, 0), int(time.time() * 1000) - QUICK_FRESH_MS)
+                if m["id"] <= last]
+        left = deadline - time.monotonic()
+        if msgs or left <= 0:
+            return {"last": max(after, last), "messages": msgs}
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=left)
+        except asyncio.TimeoutError:
+            pass
+
+
 @app.get("/api/buttons")
 async def buttons(auth: tuple = Depends(phone_auth)):
     return {"buttons": await _button_views(auth[1])}
@@ -675,6 +837,51 @@ async def rider_link(request: Request, auth: tuple = Depends(rider_auth)):
 async def rider_forget_device(device_id: str, auth: tuple = Depends(rider_auth)):
     with _db() as c:
         c.execute("DELETE FROM device WHERE profile=? AND id=?", (auth[1]["id"], device_id))
+    return {"ok": True}
+
+
+def _with_qr(g: dict) -> dict:
+    return {**g, "qr": join_qr(g["code"])}
+
+
+@app.get("/rider/api/groups")
+async def rider_groups(auth: tuple = Depends(rider_auth)):
+    cfg, prof, _ = auth
+    return {"groups": [_with_qr(g) for g in groups.mine(cfg, prof["id"])],
+            "defaults": groups.DEFAULT_MESSAGES, "max_messages": groups.MAX_MESSAGES}
+
+
+@app.post("/rider/api/groups")
+async def rider_group_create(body: dict, auth: tuple = Depends(rider_auth)):
+    """body: {name, messages}."""
+    cfg, prof, _ = auth
+    return _with_qr(_create(cfg, prof, body))
+
+
+@app.post("/rider/api/groups/join")
+async def rider_group_join(body: dict, auth: tuple = Depends(rider_auth)):
+    cfg, prof, _ = auth
+    return _with_qr(_join(cfg, prof, str(body.get("code") or "")))
+
+
+@app.put("/rider/api/groups/{gid}")
+async def rider_group_update(gid: str, body: dict, auth: tuple = Depends(rider_auth)):
+    """body: {name?, messages?, first_ride? (0: none), new_code?}. Only the group's owner."""
+    cfg, prof, _ = auth
+    return _with_qr(_group_call(groups.update, cfg, prof["id"], gid, body))
+
+
+@app.delete("/rider/api/groups/{gid}")
+async def rider_group_end(gid: str, auth: tuple = Depends(rider_auth)):
+    """The owner ends the group for everyone."""
+    return _end(auth[1], gid)
+
+
+@app.delete("/rider/api/groups/{gid}/members/{who}")
+async def rider_group_remove(gid: str, who: str, auth: tuple = Depends(rider_auth)):
+    """Leave (who = your own id), or the owner removes someone."""
+    cfg, prof, _ = auth
+    _group_call(groups.remove_member, cfg, prof["id"], gid, who)
     return {"ok": True}
 
 
@@ -818,6 +1025,7 @@ async def admin_remove_rider(pid: str, cfg: dict = Depends(admin_auth)):
         c.execute("DELETE FROM device WHERE profile=?", (pid,))
         c.execute("DELETE FROM msg WHERE profile=?", (pid,))
     learn.forget(pid)
+    groups.forget_profile(pid)
     return {"ok": True}
 
 

@@ -147,6 +147,16 @@ class MainActivity : ComponentActivity() {
             } }
 
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val groups by app.buddies.groups.collectAsState()
+                Text("Buddy groups", style = MaterialTheme.typography.titleMedium)
+                Text(if (groups.isEmpty()) "Quick messages (\"Stopping for fuel\", \"S.O.S.\") with people you're travelling with."
+                     else groups.joinToString(" · ") { it.name }, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                Button({ startActivity(Intent(this@MainActivity, ca.pillion.buddies.GroupsActivity::class.java)) }) {
+                    Text(if (groups.isEmpty()) "Start or join a group" else "Buddy groups (${groups.size})")
+                }
+            } }
+
+            Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("My settings", style = MaterialTheme.typography.titleMedium)
                 Text("People, apps, calendars, Home Assistant and AI are set up on your settings page.",
                     color = Color.Gray, style = MaterialTheme.typography.bodySmall)

@@ -1,0 +1,203 @@
+package ca.pillion.buddies
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import ca.pillion.App
+import ca.pillion.data.BuddyGroup
+import ca.pillion.data.BuddyMsg
+import ca.pillion.data.Fix
+import ca.pillion.data.QuickDraft
+import ca.pillion.data.QuickMsg
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Buddy groups: the user's groups and their quick messages, sending them, and
+ * hearing the ones buddies send.
+ *
+ * On the road the phone waits on the server for buddy messages (a long poll),
+ * so one arrives within a second or two and is read out straight away. Off
+ * the road it checks every few minutes, only if the user is in a group, and
+ * shows a notification instead.
+ */
+class Buddies(private val app: App, private val scope: CoroutineScope) {
+    private val prefs = app.getSharedPreferences("pillion_buddies", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+    private val listSer = ListSerializer(BuddyGroup.serializer())
+
+    private val _groups = MutableStateFlow(
+        prefs.getString("groups", null)?.let { runCatching { json.decodeFromString(listSer, it) }.getOrNull() } ?: emptyList()
+    )
+    /** The user's groups, as last loaded (kept for no-signal moments). */
+    val groups: StateFlow<List<BuddyGroup>> = _groups
+
+    private val _alerts = MutableStateFlow<List<BuddyMsg>>(emptyList())
+    /** Quick messages from buddies in the last [SHOW_MS], newest first, until dismissed. */
+    val alerts: StateFlow<List<BuddyMsg>> = _alerts
+
+    private val _arrived = MutableSharedFlow<BuddyMsg>(extraBufferCapacity = 8)
+    /** A buddy's quick message arrived while on the road: say it. */
+    val arrived = _arrived.asSharedFlow()
+
+    /** What was last sent, for the screens: group id, text, when (elapsed ms). */
+    @Volatile var lastSent: Triple<String, String, Long>? = null
+
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var last: Long = prefs.getLong("last", -1)
+    private var groupsLoaded = 0L
+
+    fun start() { scope.launch { loop() } }
+
+    /** On or off the road changed (or settings did): check now. */
+    fun wake() { groupsLoaded = 0; wake.trySend(Unit) }
+
+    fun group(id: String) = _groups.value.firstOrNull { it.id == id }
+
+    suspend fun refresh() {
+        runCatching { app.server.groups() }
+            .onSuccess { g -> _groups.value = g; prefs.edit().putString("groups", json.encodeToString(listSer, g)).apply() }
+            .onFailure { Log.w(TAG, "groups", it) }
+        groupsLoaded = SystemClock.elapsedRealtime()
+    }
+
+    /** Send a quick message. Returns null when sent, or what went wrong. */
+    suspend fun send(g: BuddyGroup, q: QuickMsg): String? = try {
+        app.server.groupSend(g.id, q, app.location.fix())
+        lastSent = Triple(g.id, q.text, SystemClock.elapsedRealtime())
+        null
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        Log.w(TAG, "send", e)
+        e.message ?: "couldn't reach the server"
+    }
+
+    /** Start, join or change a group, leave or end one: then reload the list.
+     *  Throws with the server's reason ("no group has that code"). */
+    suspend fun create(name: String, messages: List<QuickDraft>, firstRide: Long? = null): BuddyGroup =
+        app.server.createGroup(name, messages, firstRide).also { changed() }
+    suspend fun join(code: String): BuddyGroup = app.server.joinGroup(code).also { changed() }
+    suspend fun update(id: String, name: String? = null, messages: List<QuickDraft>? = null, newCode: Boolean = false,
+                       firstRide: Long? = null): BuddyGroup =
+        app.server.updateGroup(id, name, messages, newCode, firstRide).also { changed() }
+    suspend fun end(id: String) { app.server.endGroup(id); changed() }
+    suspend fun remove(id: String, who: String) { app.server.removeFromGroup(id, who); changed() }
+
+    private suspend fun changed() { refresh(); wake.trySend(Unit) }
+
+    fun dismiss(id: Long) = _alerts.update { list -> list.filter { it.id != id } }
+
+    fun alert(id: Long) = _alerts.value.firstOrNull { it.id == id }
+
+    private suspend fun loop() {
+        while (scope.isActive) {
+            val onRoad = app.active
+            if (app.settings.serverUrl.isBlank() || app.settings.token.isBlank()) { pause(IDLE_MS); continue }
+            val age = SystemClock.elapsedRealtime() - groupsLoaded
+            if (groupsLoaded == 0L || age > if (onRoad) ROAD_GROUPS_MS else IDLE_GROUPS_MS) refresh()
+            if (_groups.value.isEmpty()) { pause(if (onRoad) 60_000 else IDLE_MS); continue }
+            if (onRoad) sayWhere()
+            try {
+                val r = app.server.groupInbox(last, if (onRoad) LONG_POLL_S else 0)
+                // A fresh install starts from now: nothing old is read out.
+                if (last >= 0) r.messages.forEach(::deliver)
+                last = r.last
+                prefs.edit().putLong("last", last).apply()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "inbox", e)
+                pause(15_000)
+                continue
+            }
+            prune()
+            if (!app.active) pause(IDLE_MS)
+        }
+    }
+
+    private var saidWhere = 0L
+
+    /** About once a minute on the road: where the phone is, so the server can
+     *  tell when buddies are travelling together (that keeps the group going). */
+    private suspend fun sayWhere() {
+        val now = SystemClock.elapsedRealtime()
+        if (saidWhere != 0L && now - saidWhere < HERE_MS) return
+        val fix = app.location.fix() ?: return
+        saidWhere = now
+        runCatching { app.server.here(fix) }.onSuccess { Log.i(TAG, "position sent") }.onFailure { if (it is CancellationException) throw it; Log.w(TAG, "here", it) }
+    }
+
+    private suspend fun pause(ms: Long) { withTimeoutOrNull(ms) { wake.receive() } }
+
+    private fun deliver(m: BuddyMsg) {
+        Log.i(TAG, "quick message ${m.id} in ${m.group}")
+        _alerts.update { list -> (listOf(m) + list.filter { it.id != m.id }).take(MAX_ALERTS) }
+        if (app.active) _arrived.tryEmit(m) else app.notifier.buddy(m, where(m, app.location.fix()))
+    }
+
+    private fun prune() {
+        val cut = System.currentTimeMillis() - SHOW_MS
+        _alerts.update { list -> list.filter { it.ts >= cut } }
+    }
+
+    companion object {
+        private const val TAG = "Pillion.Buddies"
+        private const val LONG_POLL_S = 25
+        private const val HERE_MS = 60_000L
+        private const val IDLE_MS = 3 * 60_000L
+        private const val ROAD_GROUPS_MS = 2 * 60_000L
+        private const val IDLE_GROUPS_MS = 15 * 60_000L
+        const val SHOW_MS = 15 * 60_000L
+        private const val MAX_ALERTS = 6
+
+        /** "Sam in Sunday Ride: Stopping for fuel. Sam is 2.3 kilometres north of you." */
+        fun speech(m: BuddyMsg, me: Fix?): String {
+            val w = where(m, me)?.let { " ${m.from} is $it." } ?: if (m.lat != null) " Their position is on your phone." else ""
+            return if (m.sos) {
+                val one = "S.O.S. from ${m.from} in ${m.group}! ${m.text.trimEnd('.', '!')}.$w"
+                "$one … $one"
+            } else "${m.from} in ${m.group}: ${m.text.trimEnd('.', '!')}.$w"
+        }
+
+        /** Where the buddy was, from [me]: "2.3 km north of you", "right by you". */
+        fun where(m: BuddyMsg, me: Fix?): String? {
+            val lat = m.lat ?: return null
+            val lon = m.lon ?: return null
+            me ?: return null
+            return describe(me.lat, me.lon, lat, lon)
+        }
+
+        fun describe(myLat: Double, myLon: Double, lat: Double, lon: Double): String {
+            val r = 6_371_000.0
+            val p1 = Math.toRadians(myLat); val p2 = Math.toRadians(lat)
+            val dp = p2 - p1; val dl = Math.toRadians(lon - myLon)
+            val a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+            val metres = 2 * r * atan2(sqrt(a), sqrt(1 - a))
+            if (metres < 150) return "right by you"
+            val bearing = (Math.toDegrees(atan2(sin(dl) * cos(p2), cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl))) + 360) % 360
+            val dir = listOf("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")[
+                ((bearing + 22.5) / 45).toInt() % 8]
+            val dist = when {
+                metres < 1000 -> "${(metres / 50).roundToInt() * 50} metres"
+                metres < 10_000 -> "${"%.1f".format(metres / 1000)} kilometres"
+                else -> "${(metres / 1000).roundToInt()} kilometres"
+            }
+            return "$dist $dir of you"
+        }
+    }
+}

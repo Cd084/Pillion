@@ -3,7 +3,10 @@ package ca.pillion.ride
 import android.os.SystemClock
 import android.util.Log
 import ca.pillion.App
+import ca.pillion.buddies.Buddies
+import ca.pillion.data.BuddyGroup
 import ca.pillion.data.HaButton
+import ca.pillion.data.QuickMsg
 import ca.pillion.messages.Conversation
 import ca.pillion.messages.Outcome
 import ca.pillion.messages.Speech
@@ -69,6 +72,13 @@ class Ride(private val app: App, private val scope: CoroutineScope) {
                     cur.conv == id && (cur.seq != c.stepSeq || c.step == Step.INTRO || c.step == Step.WAIT) -> show(flowCard(c))
                     !busyElsewhere(id) && c.step == Step.INTRO && app.inbox.items.value.firstOrNull()?.id == id -> show(flowCard(c))
                 }
+            }
+        }
+        // A buddy's quick message: said straight away, over whatever was being said.
+        scope.launch {
+            app.buddies.arrived.collect { m ->
+                say(Buddies.speech(m, app.location.fix()))
+                if (app.phoneRide.value && !app.rideScreenShowing && m.sos) app.notifier.buddy(m, null)
             }
         }
         // A conversation that's gone (sent elsewhere, dismissed) leaves the screen.
@@ -233,6 +243,33 @@ class Ride(private val app: App, private val scope: CoroutineScope) {
     }
 
     private fun unreachable() = Card("ha", "Can't reach Home Assistant", "", "Can't reach Home Assistant.")
+
+    // ---- buddy groups ------------------------------------------------------------------
+
+    /** "Send Stopping for fuel to Sunday Ride?" (and for S.O.S., "Are you sure?"). */
+    fun quickQuestion(g: BuddyGroup, q: QuickMsg, sure: Boolean = false): String = when {
+        q.sos && sure -> "Are you sure? Everyone in ${g.name} gets an S.O.S. with your position."
+        q.sos -> "Send S.O.S. to ${g.name}?"
+        else -> "Send \"${q.text}\" to ${g.name}?"
+    }
+
+    /** YES (twice for S.O.S.) to a quick message: send it. */
+    suspend fun sendQuick(groupId: String, msgId: String) {
+        val g = app.buddies.group(groupId)
+        val q = g?.messages?.firstOrNull { it.id == msgId }
+        if (g == null || q == null) return show(Card("quick", "That's changed", "The group's messages changed", "That message has changed."))
+        val err = app.buddies.send(g, q)
+        show(if (err == null) Card("quick-sent", "Sent to ${g.name}", q.text, "Sent to ${g.name}.")
+             else Card("quick", "Couldn't send", err, "Couldn't send it. $err"))
+    }
+
+    fun quickNotSent() = show(Card("quick", "Not sent", "", "OK, not sent."))
+
+    /** Say a buddy's quick message again. */
+    fun buddyAgain(id: Long) {
+        val m = app.buddies.alert(id) ?: return
+        say(Buddies.speech(m, app.location.fix()))
+    }
 
     // ---- apps ----------------------------------------------------------------------------
 

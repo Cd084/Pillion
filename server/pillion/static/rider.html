@@ -47,6 +47,9 @@ button.small { padding:4px 10px; font-size:13px; }
 .dot.on { background:var(--ok); box-shadow:0 0 6px var(--ok); }
 .radio { display:flex; gap:8px; align-items:flex-start; margin:8px 0; color:var(--text); font-size:14px; } .radio input { width:auto; margin-top:3px; }
 #qr svg { background:#fff; border-radius:8px; display:block; margin:10px 0; }
+.share { display:flex; gap:16px; align-items:center; flex-wrap:wrap; background:#0d1014; border-radius:10px; padding:12px; margin:8px 0; }
+.share svg { background:#fff; border-radius:8px; display:block; width:150px; height:150px; }
+.share .code { font:700 40px/1 ui-monospace, Consolas, monospace; letter-spacing:8px; color:var(--accent); }
 #signin { max-width:560px; margin:60px auto; text-align:center; }
 </style>
 </head>
@@ -113,6 +116,15 @@ button.small { padding:4px 10px; font-size:13px; }
     <a href="/rider/api/export" download><button class="small" type="button">Download training data</button></a>
     <button class="small" onclick="forgetLearning()">Forget everything learned</button>
   </div>
+</section>
+
+<section>
+  <h2>Buddy groups</h2>
+  <p class="hint">Travelling with others? A buddy group's quick messages ("Stopping for fuel", "S.O.S.") go to everyone in it with a tap and a YES, from the road screen's <b>Group</b> tab or Android Auto's, and are read out to them. Messages marked "with position" send where you are too, so buddies hear how far away you are and can open it on a map.<br>
+  Start a group, name it and set its messages, then send buddies its 4-digit code (by text, email, anything) or let them scan its QR code in the Pillion app. Buddies need to be users on this Pillion server. Up to 20 people per group; anyone can leave whenever they like. A group ends 24 hours after its last trip together (two of you within 2 km of each other and moving); a new group has 24 hours for its first one, or until the end of its first ride date if you give it one. Needs Pillion app 0.11.0 or newer.</p>
+  <div id="groups"></div>
+  <div id="g-new"></div>
+  <p id="g-error" class="bad"></p>
 </section>
 
 <section>
@@ -280,7 +292,7 @@ function render() {
   $("r-language").value = P.replies.language; $("r-count").value = P.replies.count;
   $("p-about").value = P.persona.about; $("p-style").value = P.persona.style;
   for (const k of ["vehicle", "work", "routine", "emoji", "signoff", "avoid"]) $("p-" + k).value = P.persona[k] || "";
-  renderPeople(); renderApps(); loadLearning();
+  renderPeople(); renderApps(); loadLearning(); loadGroups();
   const C = P.calendar;
   $("cal-on").checked = C.on; $("cal-phone").checked = C.phone;
   $("cal-before").value = C.hours_before; $("cal-after").value = C.hours_after;
@@ -368,6 +380,115 @@ async function forgetLearning() {
   await api("/rider/api/learning", {method: "DELETE"}); loadLearning();
 }
 const rid = () => Math.random().toString(36).slice(2, 10);
+
+// ---- buddy groups (saved straight away, not with the Save button)
+let G = [], GDEF = [], GMAX = 12, NEWG = null, SHOWN = null;  // SHOWN: id of the group whose code is open
+async function loadGroups() {
+  try {
+    const r = await api("/rider/api/groups");
+    G = r.groups; GDEF = r.defaults; GMAX = r.max_messages; renderGroups();
+  } catch (e) { $("groups").innerHTML = `<p class="dim">${esc(e.message)}</p>`; }
+}
+const day = ts => new Date(ts * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"});
+const dateOnly = ts => new Date(ts * 1000).toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"});
+// A date box's "2026-12-13" -> the end of that day here (unix seconds); 0: none.
+const dayEnd = v => { if (!v) return 0; const [y, m, d] = v.split("-").map(Number); return Math.floor(new Date(y, m - 1, d, 23, 59, 59).getTime() / 1000); };
+const dateBox = ts => { if (!ts) return ""; const d = new Date(ts * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const today = () => dateBox(Date.now() / 1000);
+function firstRideBox(ref, value) {
+  return `<label>First ride (optional)</label>
+    <input type="date" style="max-width:200px" min="${today()}" value="${value}" oninput="${ref}.first=this.value">
+    <p class="hint" style="margin-top:4px">Making the group ahead of time? It's kept at least until the end of this day, then until 24 hours after the last trip together.</p>`;
+}
+function endsText(g) {
+  const h = Math.max(0, Math.round((g.ends - Date.now() / 1000) / 3600));
+  const first = g.first_ride && g.first_ride > Date.now() / 1000 && !g.last_trip ? `First ride ${dateOnly(g.first_ride)}. ` : "";
+  return first + (g.last_trip ? `Last trip together ${day(g.last_trip)}` : "No trip together yet") +
+    `; ends ${day(g.ends)} (in ${h} h) unless two of you travel together before then.`;
+}
+// The quick-message editor, for a new group (NEWG) or one you own (G[i]); ref is that JS expression.
+function msgEditor(ref, list) {
+  return list.map((m, j) => `
+    <div class="row" style="align-items:center; margin:4px 0">
+      <input style="flex:1 1 260px" value="${esc(m.text)}" maxlength="80" placeholder="e.g. Stopping for fuel" oninput="${ref}.messages[${j}].text=this.value">
+      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${m.position ? "checked" : ""} ${m.sos ? "disabled" : ""} onchange="${ref}.messages[${j}].position=this.checked"> With position</label>
+      <label class="check" style="flex:0 0 auto; margin:0"><input type="checkbox" ${m.sos ? "checked" : ""} onchange="${ref}.messages[${j}].sos=this.checked; if (this.checked) ${ref}.messages[${j}].position=true; renderGroups()"> S.O.S.</label>
+      <button class="small" type="button" style="flex:0 0 auto" onclick="${ref}.messages.splice(${j},1); renderGroups()">Remove</button>
+    </div>`).join("") +
+    (list.length < GMAX ? `<div class="btns"><button class="small" type="button" onclick="${ref}.messages.push({text:'',position:false,sos:false}); renderGroups()">Add a message</button></div>` : "");
+}
+function sharePanel(g, i) {
+  return `<div class="share">${g.qr}
+    <div><div class="dim">Join code</div><div class="code">${esc(g.code)}</div>
+      <p class="dim" style="max-width:340px">Send buddies the code by text, email or anything else: in the Pillion app they tap <b>Buddy groups</b>, then <b>Join with a code</b>. Or they tap <b>Scan a QR code</b> and point their phone at this.</p>
+      <div class="btns"><button class="small" type="button" onclick="shareGroup(${i})">${navigator.share ? "Share…" : "Copy invite"}</button>
+        ${g.owner ? `<button class="small" type="button" onclick="newCode(${i})">New code</button>` : ""}</div>
+    </div></div>`;
+}
+function renderGroups() {
+  $("groups").innerHTML = G.map((g, i) => {
+    const others = g.members.filter(m => !m.me);
+    const members = g.members.map(m => `<span class="badge">${esc(m.name)}${m.owner ? " (started it)" : ""}${m.me ? " (you)" : ""}${
+      g.owner && !m.me ? ` <a href="#" onclick="removeBuddy(${i},'${esc(m.id)}');return false">remove</a>` : ""}</span>`).join(" ");
+    const msgs = g.owner ? msgEditor(`G[${i}]`, g.messages) + firstRideBox(`G[${i}]`, "first" in g ? g.first : dateBox(g.first_ride)) +
+        `<div class="btns"><button class="small primary" type="button" onclick="saveGroup(${i})">Save changes</button>
+         <button class="small" type="button" onclick="endGroup(${i})">End the group</button></div>`
+      : `<ul>${g.messages.map(m => `<li>${esc(m.text)}${m.sos ? ' <span class="bad">S.O.S.</span>' : ""}${m.position ? ' <span class="dim">+ position</span>' : ""}</li>`).join("")}</ul>
+         <p class="dim">Only the person who started the group can change its messages.</p>`;
+    return `<div class="item">
+      <div class="item-head">
+        ${g.owner ? `<input style="max-width:260px; font-weight:600" value="${esc(g.name)}" maxlength="40" oninput="G[${i}].name=this.value">` : `<b>${esc(g.name)}</b>`}
+        <span><button class="small" type="button" onclick="SHOWN = SHOWN === '${g.id}' ? null : '${g.id}'; renderGroups()">${SHOWN === g.id ? "Hide code" : "Invite buddies"}</button>
+          <button class="small" type="button" onclick="leaveGroup(${i})">Leave</button></span>
+      </div>
+      ${SHOWN === g.id ? sharePanel(g, i) : ""}
+      <p>${members} <span class="dim">${g.members.length} of ${g.max_members}.${others.length ? "" : " Nobody else yet: invite buddies."}</span></p>
+      <p class="dim">${endsText(g)}</p>
+      <label>Quick messages</label>${msgs}
+    </div>`;
+  }).join("") || '<p class="dim">You\'re not in any buddy groups.</p>';
+  $("g-new").innerHTML = NEWG ? `<div class="item">
+      <h2>New group</h2>
+      <label>Name</label><input id="g-name" maxlength="40" placeholder="e.g. Sunday ride" value="${esc(NEWG.name)}" oninput="NEWG.name=this.value">
+      <label>Quick messages</label>
+      <p class="hint">Everyone in the group sees these and can send them. Tick "With position" for ones where buddies should know where you are.</p>
+      ${msgEditor("NEWG", NEWG.messages)}
+      ${firstRideBox("NEWG", NEWG.first)}
+      <div class="btns"><button class="primary" type="button" onclick="createGroup()">Create group</button>
+        <button type="button" onclick="NEWG=null; renderGroups()">Cancel</button></div>
+    </div>`
+    : `<div class="row" style="align-items:flex-end">
+      <div style="flex:0 0 auto"><button type="button" onclick="NEWG={name:'', first:'', messages: GDEF.map(m => ({...m}))}; renderGroups(); $('g-name').focus()">Start a group</button></div>
+      <div><label>Join with a code</label><input id="g-code" placeholder="4 digits" inputmode="numeric" maxlength="9" autocomplete="off"></div>
+      <div style="flex:0 0 auto"><button class="small" type="button" onclick="joinGroup()">Join</button></div>
+    </div>`;
+}
+async function groupCall(f) { $("g-error").textContent = ""; try { await f(); } catch (e) { $("g-error").textContent = e.message; } loadGroups(); }
+const createGroup = () => groupCall(async () => {
+  const g = await api("/rider/api/groups", {method: "POST",
+    body: JSON.stringify({name: NEWG.name, messages: NEWG.messages.filter(m => m.text.trim()), first_ride: dayEnd(NEWG.first) || null})});
+  NEWG = null; SHOWN = g.id; });
+const joinGroup = () => groupCall(async () => {
+  await api("/rider/api/groups/join", {method: "POST", body: JSON.stringify({code: $("g-code").value})}); });
+const saveGroup = i => groupCall(() => api(`/rider/api/groups/${G[i].id}`, {method: "PUT",
+  body: JSON.stringify({name: G[i].name, messages: G[i].messages.filter(m => m.text.trim()),
+                        first_ride: "first" in G[i] ? dayEnd(G[i].first) : undefined})}));
+const newCode = i => confirm("Make a new code? The old one stops working; people already in the group stay.") &&
+  groupCall(() => api(`/rider/api/groups/${G[i].id}`, {method: "PUT", body: JSON.stringify({new_code: true})}));
+const endGroup = i => confirm(`End ${G[i].name} for everyone in it?`) && groupCall(() =>
+  api(`/rider/api/groups/${G[i].id}`, {method: "DELETE"}));
+const leaveGroup = i => confirm(`Leave ${G[i].name}?`) && groupCall(() =>
+  api(`/rider/api/groups/${G[i].id}/members/${G[i].members.find(m => m.me).id}`, {method: "DELETE"}));
+const removeBuddy = (i, who) => confirm("Remove them from the group?") && groupCall(() =>
+  api(`/rider/api/groups/${G[i].id}/members/${encodeURIComponent(who)}`, {method: "DELETE"}));
+async function shareGroup(i) {
+  const g = G[i];
+  const text = `Join my Pillion buddy group "${g.name}": in the Pillion app tap Buddy groups, Join with a code, and enter ${g.code}.`;
+  if (navigator.share) { try { await navigator.share({title: g.name, text}); } catch (e) {} return; }
+  try { await navigator.clipboard.writeText(text); $("g-error").innerHTML = '<span class="ok">Invite copied. Paste it into a text or email.</span>'; }
+  catch (e) { prompt("Copy this invite:", text); }
+}
 
 // ---- apps
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];

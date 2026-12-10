@@ -64,7 +64,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.pillion.App
 import ca.pillion.R
+import ca.pillion.buddies.Buddies
+import ca.pillion.data.BuddyGroup
+import ca.pillion.data.BuddyMsg
 import ca.pillion.data.HaButton
+import ca.pillion.data.QuickMsg
 import ca.pillion.messages.Conversation
 import ca.pillion.messages.Phase
 import ca.pillion.messages.Speech
@@ -126,7 +130,8 @@ class RideActivity : ComponentActivity() {
     // ---- screen ------------------------------------------------------------------
 
     private enum class Tab(val label: String, val icon: Int) {
-        MESSAGES("Messages", R.drawable.ic_chat), HOME("Home", R.drawable.ic_garage), APPS("Apps", R.drawable.ic_apps)
+        MESSAGES("Messages", R.drawable.ic_chat), HOME("Home", R.drawable.ic_garage), APPS("Apps", R.drawable.ic_apps),
+        GROUP("Group", R.drawable.ic_group)
     }
 
     @Composable
@@ -139,11 +144,13 @@ class RideActivity : ComponentActivity() {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TopBar()
+            Alerts()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
                     Tab.MESSAGES -> MessagesTab { tab = Tab.HOME }
                     Tab.HOME -> HomeTab()
                     Tab.APPS -> AppsTab()
+                    Tab.GROUP -> GroupTab()
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -307,6 +314,107 @@ class RideActivity : ComponentActivity() {
                         Tile(btn.label, btn.state.replaceFirstChar { it.uppercase() }, Look.iconFor(btn), Color(Look.colourFor(btn))) {
                             if (btn.confirm && btn.action != null) asking = btn
                             else scope.launch { app.ride.tapButton(btn.id) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- buddy groups -------------------------------------------------------------------
+
+    /** Buddies' quick messages from the last few minutes, above everything: tap
+     *  to hear again, Map for their position, OK to clear. */
+    @Composable
+    private fun Alerts() {
+        val alerts by app.buddies.alerts.collectAsState()
+        alerts.take(2).forEach { m ->
+            val where = Buddies.where(m, app.location.fix())
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+                .background(Color(if (m.sos) Look.RED else 0xFFB45309.toInt()))
+                .tapOnce { app.ride.buddyAgain(m.id) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(if (m.sos) R.drawable.ic_warning else R.drawable.ic_group), null, Modifier.size(30.dp), tint = Color.White)
+                Column(Modifier.weight(1f)) {
+                    Text("${m.from}: ${m.text}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(m.group, where, ago(m.ts)).joinToString(" · "), fontSize = 15.sp,
+                        color = Color(0xFFFDE68A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (m.lat != null && m.lon != null) BigButton("Map", R.drawable.ic_group, Color(0x33000000),
+                    Modifier.heightIn(min = 52.dp).width(96.dp), fontSize = 18.sp, iconSize = 0.dp) { openMap(m) }
+                BigButton("OK", R.drawable.ic_check, Color(0x33000000), Modifier.heightIn(min = 52.dp).width(80.dp),
+                    fontSize = 18.sp, iconSize = 0.dp) { app.buddies.dismiss(m.id) }
+            }
+        }
+    }
+
+    private fun ago(ts: Long): String {
+        val min = ((System.currentTimeMillis() - ts) / 60_000).toInt()
+        return if (min < 1) "just now" else "$min min ago"
+    }
+
+    private fun openMap(m: BuddyMsg) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW,
+                android.net.Uri.parse("geo:${m.lat},${m.lon}?q=${m.lat},${m.lon}(${android.net.Uri.encode(m.from)})")))
+        }
+    }
+
+    /** The group's quick messages as big tiles. Tap one, then YES to send it;
+     *  S.O.S. asks twice. */
+    @Composable
+    private fun GroupTab() {
+        val groups by app.buddies.groups.collectAsState()
+        val card by app.ride.card.collectAsState()
+        val scope = rememberCoroutineScope()
+        var asking by remember { mutableStateOf<Pair<BuddyGroup, QuickMsg>?>(null) }
+        var sure by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { app.buddies.refresh() }
+
+        val a = asking
+        if (a != null) {
+            val (g, q) = a
+            val question = app.ride.quickQuestion(g, q, sure)
+            LaunchedEffect(question) { app.speaker.say(question) }
+            Answer(from = g.name, question = question, detail = if (q.sos) q.text else
+                    if (q.position) "Your position goes with it" else "",
+                yesLabel = if (q.sos && !sure) "YES, S.O.S." else "YES, send",
+                yesColour = Color(if (q.sos) Look.RED else Look.GREEN),
+                onYes = {
+                    if (q.sos && !sure) sure = true
+                    else { asking = null; sure = false; scope.launch { app.ride.sendQuick(g.id, q.id) } }
+                },
+                onNo = { asking = null; sure = false; app.ride.quickNotSent() }, onAgain = null)
+            return
+        }
+        if (groups.isEmpty()) { Message("No buddy groups", "Start or join one in the Pillion app (Buddy groups)"); return }
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (card.id.startsWith("quick")) item {
+                Text("${card.title}: ${card.subtitle}", fontSize = 18.sp, color = Color(0xFFF5A524),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            groups.forEach { g ->
+                item(key = "h" + g.id) {
+                    val n = g.members.count { !it.me }
+                    Text("${g.name} · $n ${if (n == 1) "other" else "others"}",fontSize = 18.sp, color = Color.Gray,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // Two big tiles a row; S.O.S. in red.
+                g.messages.chunked(2).forEachIndexed { i, row ->
+                    item(key = "${g.id}:$i") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { q ->
+                                Column(Modifier.weight(1f).heightIn(min = 96.dp).clip(RoundedCornerShape(18.dp))
+                                    .background(Color(if (q.sos) Look.RED else Look.BLUE))
+                                    .tapOnce { asking = g to q }.padding(12.dp),
+                                    verticalArrangement = Arrangement.Center) {
+                                    Text(q.text, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
+                                        color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    if (q.position) Text("+ your position", fontSize = 14.sp, color = Color(0xFFDBEAFE))
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }

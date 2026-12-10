@@ -99,6 +99,50 @@ private data class Press(val service: String?)
 @Serializable
 private data class SetApp(val on: Boolean)
 
+/** One of a buddy group's quick messages. [position]: the sender's position goes with it. */
+@Serializable
+data class QuickMsg(val id: String, val text: String, val position: Boolean = false, val sos: Boolean = false)
+
+@Serializable
+data class Buddy(val id: String, val name: String, val me: Boolean = false, val owner: Boolean = false)
+
+/** A buddy group. [owner]: the user started it (and can change it). [code]: the
+ *  4-digit join code. [ends]: when it's deleted (unix seconds) unless two of its
+ *  members travel together before then; [last_trip]: when they last did. */
+@Serializable
+data class BuddyGroup(val id: String, val name: String, val members: List<Buddy> = emptyList(),
+                      val messages: List<QuickMsg> = emptyList(), val owner: Boolean = false,
+                      val code: String = "", val max_members: Int = 20, val ends: Long = 0,
+                      val last_trip: Long? = null, val first_ride: Long? = null)
+
+/** A new quick message for a group being made or changed (the server gives it its id). */
+@Serializable
+data class QuickDraft(val text: String, val position: Boolean = false, val sos: Boolean = false, val id: String? = null)
+
+@Serializable
+private data class GroupEdit(val name: String? = null, val messages: List<QuickDraft>? = null, val new_code: Boolean? = null,
+                             val first_ride: Long? = null)
+
+@Serializable
+private data class JoinCode(val code: String)
+
+@Serializable
+private data class Here(val lat: Double, val lon: Double, val speed: Double)
+
+@Serializable
+private data class GroupsReply(val groups: List<BuddyGroup> = emptyList())
+
+/** A quick message a buddy sent. */
+@Serializable
+data class BuddyMsg(val id: Long, val group_id: String, val group: String, val from: String, val text: String,
+                    val sos: Boolean = false, val lat: Double? = null, val lon: Double? = null, val ts: Long = 0)
+
+@Serializable
+data class BuddyInbox(val last: Long, val messages: List<BuddyMsg> = emptyList())
+
+@Serializable
+private data class GroupSend(val message: String, val lat: Double?, val lon: Double?)
+
 class ServerError(msg: String) : Exception(msg)
 
 /** LAN addresses where plain http is acceptable. */
@@ -199,6 +243,48 @@ class Server(private val settings: Settings) {
     suspend fun sent(app: String, conversation: String, text: String) {
         runCatching { call("POST", "/api/sent", json.encodeToString(Sent.serializer(), Sent(app, conversation, text))) }
     }
+
+    suspend fun groups(): List<BuddyGroup> =
+        json.decodeFromString(GroupsReply.serializer(), call("GET", "/api/groups")).groups
+
+    /** Send quick message [msg] to group [group], with the position if it goes with it. */
+    suspend fun groupSend(group: String, msg: QuickMsg, fix: Fix?) {
+        val pos = if (msg.position) fix else null
+        call("POST", "/api/groups/$group/send",
+            json.encodeToString(GroupSend.serializer(), GroupSend(msg.id, pos?.lat, pos?.lon)))
+    }
+
+    /** Start a group; the reply carries its join code. */
+    suspend fun createGroup(name: String, messages: List<QuickDraft>, firstRide: Long? = null): BuddyGroup =
+        json.decodeFromString(BuddyGroup.serializer(), call("POST", "/api/groups",
+            json.encodeToString(GroupEdit.serializer(), GroupEdit(name = name, messages = messages, first_ride = firstRide))))
+
+    /** Join with the 4 digits, or what a group's QR code says. */
+    suspend fun joinGroup(code: String): BuddyGroup =
+        json.decodeFromString(BuddyGroup.serializer(), call("POST", "/api/groups/join",
+            json.encodeToString(JoinCode.serializer(), JoinCode(code))))
+
+    /** The owner renames it, changes its messages or first ride date ([firstRide]:
+     *  end of that day, unix seconds; 0 = no date; null = unchanged) or gives it a new code. */
+    suspend fun updateGroup(id: String, name: String? = null, messages: List<QuickDraft>? = null,
+                            newCode: Boolean = false, firstRide: Long? = null): BuddyGroup =
+        json.decodeFromString(BuddyGroup.serializer(), call("PUT", "/api/groups/$id",
+            json.encodeToString(GroupEdit.serializer(), GroupEdit(name, messages, if (newCode) true else null, firstRide))))
+
+    /** The owner ends the group for everyone. */
+    suspend fun endGroup(id: String) { call("DELETE", "/api/groups/$id") }
+
+    /** Leave ([who] = your own id), or the owner removes someone. */
+    suspend fun removeFromGroup(id: String, who: String) { call("DELETE", "/api/groups/$id/members/$who") }
+
+    /** On the road: where the phone is, so the server can tell when buddies travel together. */
+    suspend fun here(fix: Fix) {
+        call("POST", "/api/groups/here", json.encodeToString(Here.serializer(), Here(fix.lat, fix.lon, fix.speed_mps ?: 0.0)))
+    }
+
+    /** Quick messages from buddies after [after]; waits up to [wait] s for one. */
+    suspend fun groupInbox(after: Long, wait: Int): BuddyInbox =
+        json.decodeFromString(BuddyInbox.serializer(), call("GET", "/api/groups/inbox?after=$after&wait=$wait"))
 
     suspend fun buttons(): List<HaButton> =
         json.decodeFromString(ButtonsReply.serializer(), call("GET", "/api/buttons")).buttons
