@@ -21,8 +21,8 @@ android {
         applicationId = "ca.pillion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.11.0"
+        versionCode = 13
+        versionName = "0.11.1"
     }
 
     signingConfigs {
@@ -91,6 +91,8 @@ dependencies {
     // no camera permission, the scanning screen is Play services').
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // The scanner brings an old Fragment; the Activity Result API needs 1.3+.
+    implementation("androidx.fragment:fragment-ktx:1.8.9")
 
     testImplementation("junit:junit:4.13.2")
 }

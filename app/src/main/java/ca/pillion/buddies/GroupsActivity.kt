@@ -241,7 +241,7 @@ class GroupsActivity : ComponentActivity() {
         }
         if (!mine) {
             // Members see the messages but only the owner changes them.
-            Text(g!!.name, style = MaterialTheme.typography.titleLarge)
+            Text(g.name, style = MaterialTheme.typography.titleLarge)
             g.messages.forEach { m ->
                 Text(m.text + (if (m.sos) "  · S.O.S." else "") + (if (m.position) "  · + your position" else ""))
             }
