@@ -21,8 +21,8 @@ android {
         applicationId = "ca.pillion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.12.0"
+        versionCode = 15
+        versionName = "0.12.1"
     }
 
     signingConfigs {
@@ -41,8 +41,16 @@ android {
     // so either can replace the other.
     flavorDimensions += "store"
     productFlavors {
-        create("github") { dimension = "store" }
-        create("play") { dimension = "store" }
+        create("github") {
+            dimension = "store"
+            // Plain http:// is allowed to a server on the home network.
+            buildConfigField("boolean", "HTTPS_ONLY", "false")
+        }
+        create("play") {
+            dimension = "store"
+            // Google Play build: every connection is encrypted, even at home.
+            buildConfigField("boolean", "HTTPS_ONLY", "true")
+        }
     }
 
     buildTypes {

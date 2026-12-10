@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
 
             Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Server", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text("Address, e.g. http://192.168.1.20:8686") }, singleLine = true)
+                OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text(if (BuildConfig.HTTPS_ONLY) "Address, e.g. https://pillion.example.com" else "Address, e.g. http://192.168.1.20:8686") }, singleLine = true)
                 OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Phone key (from the server's web page)") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation())
                 Text("Cloudflare Access service token (if the address goes through Cloudflare)", color = Color.Gray)

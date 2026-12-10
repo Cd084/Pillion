@@ -181,6 +181,7 @@ class Server(private val settings: Settings) {
             if (base.isBlank()) throw ServerError("Server address not set")
             val url = base.toHttpUrlOrNull() ?: throw ServerError("Server address is not valid")
             // The key must never cross the internet unencrypted.
+            if (!url.isHttps && BuildConfig.HTTPS_ONLY) throw ServerError("Use an https:// server address")
             if (!url.isHttps && !isLocal(url.host)) throw ServerError("Use https:// for an address outside your home network")
             val req = Request.Builder()
                 .url(base + path)

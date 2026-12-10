@@ -64,17 +64,32 @@ only receives the code that was scanned.
 
 ## Security
 
-The phone talks to your server with its own key, over HTTPS when the server is
-outside your home network. The app refuses to send the key unencrypted over the
-internet.
+The phone talks to your server with its own key. The Google Play version only
+connects over HTTPS, so everything it sends is encrypted in transit. The GitHub
+version also allows plain HTTP to a server on your home network, and refuses to
+send the key unencrypted over the internet.
 
 ## Deleting your data
 
-- **On the phone:** uninstalling Pillion deletes everything it keeps there.
-  History is also deleted automatically after each app's keep time.
-- **On your server:** your settings page can delete what Pillion learned about
-  you. The server's owner can remove you as a user, which deletes your data on
-  that server.
+Pillion's developer holds no data about you, so there is nothing to ask the
+developer to delete. Everything lives on your phone and on the Pillion server
+you use. To delete it:
+
+1. **What the server learned about you** (the replies offered, turned down and
+   sent, and the conversations they came from): open your settings page on
+   your Pillion server, go to **Learning**, and delete it per person or all at
+   once. It's deleted straight away.
+2. **Everything else on the server** (your settings, Home Assistant buttons,
+   buddy groups and your user): ask the server's owner to remove you as a user.
+   That deletes all of your data on that server.
+3. **Everything on the phone** (message history and settings): uninstall
+   Pillion.
+
+Some data is deleted automatically, with nothing to do:
+- message history on the phone, after each app's keep time (1 to 72 hours);
+- buddy group positions, after 5 minutes;
+- quick messages sent to a buddy group, after a day;
+- buddy groups, 24 hours after members last rode together.
 
 ## Children
 

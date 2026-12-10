@@ -276,6 +276,8 @@ keep the admin page off the internet.
   - Each user's phone sends its own key over HTTPS.
   - Ten bad keys from one IP lock that IP out for 10 minutes.
   - The app refuses plain `http://` for anything except home-network addresses.
+    The Google Play build refuses it everywhere, so it needs an `https://` address
+    even at home.
   - Its settings are excluded from Android backups.
 - **Settings page:**
   - Sign-in uses a one-time link that lasts 10 minutes. The server stores only
