@@ -55,7 +55,7 @@ class App : Application() {
         rules = AppRules(this)
         server.onRules = rules::update
         history = History(this, rules)
-        speaker = Speaker(this, settings)
+        speaker = Speaker(this, settings) { _carConnected.value }
         calendar = PhoneCalendar(this)
         location = LocationTracker(this)
         notifier = Notifier(this)
@@ -131,7 +131,7 @@ class App : Application() {
     }
 
     /** A made-up message, for trying things at home. Replies go nowhere. */
-    fun simulate(sender: String = "Sarah", text: String = "when will you be home?") {
+    fun simulate(sender: String = "Alex", text: String = "when will you be home?") {
         inbox.incoming(
             Conversation(
                 id = "test|$sender", app = "Test", title = sender, sender = sender, isGroup = false,

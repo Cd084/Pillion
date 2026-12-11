@@ -15,6 +15,12 @@ date, until the end of that day.
 
 To tell, phones on the road send where they are about once a minute. Those
 positions are kept in memory only, for a few minutes, and never written down.
+
+The group map: each member can choose to show where they are to the group
+while they're on the road (off unless they turn it on). Only members who show
+theirs see the others. Each member can also set how far away buddies may be
+and still show on their map. A phone leaving the road takes itself off
+straight away.
 Sent quick messages are kept for a day so a phone that was offline for a
 moment still gets them, then deleted with their positions.
 """
@@ -40,6 +46,7 @@ MAX_MEMBERS = 20
 MAX_MESSAGES = 12
 MAX_TEXT = 80
 MAX_AHEAD_S = 60 * 86400   # a first ride date can be up to this far ahead
+MAX_MAP_KM = 1000          # the farthest "show buddies within" choice
 CODE_LEN = 4
 
 DEFAULT_MESSAGES = [
@@ -74,6 +81,9 @@ def _db() -> sqlite3.Connection:
         c.execute("ALTER TABLE grp ADD COLUMN active INTEGER")
     if "first_ride" not in [r[1] for r in c.execute("PRAGMA table_info(grp)")]:
         c.execute("ALTER TABLE grp ADD COLUMN first_ride INTEGER")
+    if "share" not in [r[1] for r in c.execute("PRAGMA table_info(grp_member)")]:   # 0.13: the group map
+        c.execute("ALTER TABLE grp_member ADD COLUMN share INTEGER DEFAULT 0")
+        c.execute("ALTER TABLE grp_member ADD COLUMN map_km INTEGER DEFAULT 0")
     c.execute("UPDATE grp SET active=created WHERE active IS NULL")
     for (gid,) in c.execute("SELECT id FROM grp WHERE length(code) != ?", (CODE_LEN,)).fetchall():
         c.execute("UPDATE grp SET code=? WHERE id=?", (_code(c), gid))
@@ -144,10 +154,12 @@ _COLS = "g.id, g.name, g.code, g.owner, g.created, g.messages, g.active, g.first
 def _view(c: sqlite3.Connection, cfg: dict, row: tuple, me: str) -> dict:
     gid, name, code, owner, created, messages, active, first_ride = row
     names = _names(cfg)
-    members = [{"id": pid, "name": names.get(pid, "Someone"), "owner": pid == owner, "me": pid == me}
-               for (pid,) in c.execute("SELECT profile FROM grp_member WHERE grp=? ORDER BY joined", (gid,))
-               if pid in names]
+    rows = c.execute("SELECT profile, share, map_km FROM grp_member WHERE grp=? ORDER BY joined", (gid,)).fetchall()
+    members = [{"id": pid, "name": names.get(pid, "Someone"), "owner": pid == owner, "me": pid == me,
+                "sharing": bool(share)} for pid, share, _ in rows if pid in names]
+    mine_ = next((r for r in rows if r[0] == me), (me, 0, 0))
     return {"id": gid, "name": name, "code": code, "owner": owner == me, "members": members,
+            "share": bool(mine_[1]), "map_km": mine_[2] or 0,
             "max_members": MAX_MEMBERS, "messages": json.loads(messages or "[]"),
             "created": created, "last_trip": active if active != created else None,
             "first_ride": first_ride, "ends": _ends(active or created, first_ride)}
@@ -211,7 +223,7 @@ def create(cfg: dict, me: str, name: str, messages: Any = None, first_ride: Any 
         gid, now = uuid.uuid4().hex[:12], int(time.time())
         c.execute("INSERT INTO grp (id, name, code, owner, created, messages, active, first_ride) "
                   "VALUES (?,?,?,?,?,?,?,?)", (gid, name, _code(c), me, now, json.dumps(msgs), now, first))
-        c.execute("INSERT INTO grp_member VALUES (?,?,?)", (gid, me, now))
+        c.execute("INSERT INTO grp_member (grp, profile, joined) VALUES (?,?,?)", (gid, me, now))
         return _view(c, cfg, _member(c, gid, me), me)
 
 
@@ -227,7 +239,7 @@ def join(cfg: dict, me: str, code: str) -> dict:
             _room_for_me(c, me)
             if c.execute("SELECT COUNT(*) FROM grp_member WHERE grp=?", (gid,)).fetchone()[0] >= MAX_MEMBERS:
                 raise GroupError(f"that group is full ({MAX_MEMBERS} people)")
-            c.execute("INSERT INTO grp_member VALUES (?,?,?)", (gid, me, int(time.time())))
+            c.execute("INSERT INTO grp_member (grp, profile, joined) VALUES (?,?,?)", (gid, me, int(time.time())))
         return _view(c, cfg, _member(c, gid, me), me)
 
 
@@ -256,6 +268,24 @@ def update(cfg: dict, me: str, gid: str, body: dict) -> dict:
             c.execute("UPDATE grp SET first_ride=? WHERE id=?", (_clean_first_ride(body["first_ride"]), gid))
         if body.get("new_code"):
             c.execute("UPDATE grp SET code=? WHERE id=?", (_code(c), gid))
+        return _view(c, cfg, _member(c, gid, me), me)
+
+
+def set_mine(cfg: dict, me: str, gid: str, body: dict) -> dict:
+    """[me]'s own choices for a group: {share: show me on the group map while
+    I'm on the road, map_km: show buddies within this many km (0: any distance)}."""
+    with _db() as c:
+        if not _member(c, gid, me):
+            raise GroupError("no such group (it may have ended)")
+        if "share" in body:
+            c.execute("UPDATE grp_member SET share=? WHERE grp=? AND profile=?", (1 if body["share"] else 0, gid, me))
+        if "map_km" in body:
+            try:
+                km = int(float(body["map_km"] or 0))
+            except (TypeError, ValueError):
+                raise GroupError("that distance isn't a number")
+            c.execute("UPDATE grp_member SET map_km=? WHERE grp=? AND profile=?",
+                      (max(0, min(km, MAX_MAP_KM)), gid, me))
         return _view(c, cfg, _member(c, gid, me), me)
 
 
@@ -301,8 +331,8 @@ def forget_profile(pid: str) -> None:
 
 # ---------------------------------------------------------------- travelling together
 
-# profile -> (lat, lon, speed m/s, when). Memory only, never saved.
-_here: dict[str, tuple[float, float, float, float]] = {}
+# profile -> (lat, lon, speed m/s, when, heading degrees or None). Memory only, never saved.
+_here: dict[str, tuple] = {}
 
 
 def _metres(a: tuple, b: tuple) -> float:
@@ -313,12 +343,13 @@ def _metres(a: tuple, b: tuple) -> float:
     return 2 * r * math.asin(math.sqrt(h))
 
 
-def here(me: str, lat: Any, lon: Any, speed: Any) -> list[str]:
+def here(me: str, lat: Any, lon: Any, speed: Any, heading: Any = None) -> list[str]:
     """A phone on the road says where it is. Every group of [me]'s with
     another member within 2 km, both moving, has a trip now and lasts another
     day. Returns those groups' ids."""
     try:
-        fix = (float(lat), float(lon), float(speed or 0), time.time())
+        h = float(heading) % 360 if heading is not None else None
+        fix = (float(lat), float(lon), float(speed or 0), time.time(), h)
     except (TypeError, ValueError):
         return []
     if not (-90 <= fix[0] <= 90 and -180 <= fix[1] <= 180):
@@ -340,6 +371,47 @@ def here(me: str, lat: Any, lon: Any, speed: Any) -> list[str]:
         for gid in together:
             c.execute("UPDATE grp SET active=? WHERE id=? AND active < ?", (int(now), gid, int(now) - 60))
     return together
+
+
+def gone(me: str) -> None:
+    """[me]'s phone left the road: off every group map now."""
+    _here.pop(me, None)
+
+
+def positions(cfg: dict, me: str, gid: str) -> dict:
+    """The group map for [me]: where the members showing theirs are, if [me]
+    shows theirs too, within [me]'s distance limit. Positions over 5 minutes
+    old are left out."""
+    now = time.time()
+    with _db() as c:
+        if not _member(c, gid, me):
+            raise GroupError("no such group (it may have ended)")
+        rows = c.execute("SELECT profile, share, map_km FROM grp_member WHERE grp=?", (gid,)).fetchall()
+    mine_ = next(r for r in rows if r[0] == me)
+    names = _names(cfg)
+
+    def spot(pid: str) -> dict | None:
+        f = _here.get(pid)
+        if not f or f[3] < now - HERE_FRESH_S:
+            return None
+        return {"id": pid, "name": names.get(pid, "Someone"), "lat": round(f[0], 6), "lon": round(f[1], 6),
+                "speed": round(f[2], 1), "heading": None if f[4] is None else round(f[4]), "age": int(now - f[3])}
+
+    me_spot = spot(me)
+    out = {"sharing": bool(mine_[1]), "map_km": mine_[2] or 0, "me": me_spot, "buddies": [],
+           "others_sharing": sum(1 for pid, share, _ in rows if share and pid != me and pid in names)}
+    if not mine_[1]:
+        return out
+    for pid, share, _ in rows:
+        if pid == me or not share or pid not in names:
+            continue
+        b = spot(pid)
+        if not b:
+            continue
+        if mine_[2] and me_spot and _metres((me_spot["lat"], me_spot["lon"]), (b["lat"], b["lon"])) > mine_[2] * 1000:
+            continue
+        out["buddies"].append(b)
+    return out
 
 
 # ---------------------------------------------------------------- quick messages

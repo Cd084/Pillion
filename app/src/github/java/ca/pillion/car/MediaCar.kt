@@ -102,6 +102,12 @@ class PillionMediaService : MediaLibraryService() {
                 changed(GROUP, app.buddies.groups.value.sumOf { it.messages.size } + a.size)
             }
         }
+        scope.launch {
+            app.buddies.maps.collect { m ->
+                changed(GROUP, app.buddies.groups.value.sumOf { it.messages.size } + m.size)
+                m.forEach { (gid, map) -> session.notifyChildrenChanged(WHERE + gid, map.buddies.size + 1, null) }
+            }
+        }
         // "Sent to Sunday Ride" shows in the Group tab's heading.
         scope.launch { ride.card.collect { c -> if (c.id.startsWith("quick")) changed(GROUP, 20) } }
     }
@@ -169,6 +175,14 @@ class PillionMediaService : MediaLibraryService() {
                 }
             }
             parentId == GROUP -> groupTiles()
+            // Where the buddies showing theirs are, nearest first (a list: media apps can't draw maps).
+            parentId.startsWith(WHERE) -> {
+                val fix = app.location.fix()
+                val buddies = app.buddies.maps.value[parentId.removePrefix(WHERE)]?.buddies.orEmpty()
+                    .sortedBy { b -> fix?.let { ca.pillion.buddies.Buddies.distance(it.lat, it.lon, b.lat, b.lon).first } ?: 0.0 }
+                if (buddies.isEmpty()) listOf(playable(NOTHING, "Nobody on the road", "Nobody who shows where they are is on the road right now"))
+                else buddies.map { b -> playable("$NOTHING${b.id}", b.name, ca.pillion.buddies.Buddies.near(fix, b)) }
+            }
             // Quick messages ask first, like the Apps rows: opening the question
             // page changes nothing, only its YES tile sends.
             parentId.startsWith(QM_ASK) || parentId.startsWith(QM_SURE) -> {
@@ -210,7 +224,10 @@ class PillionMediaService : MediaLibraryService() {
         val sent = ride.card.value.takeIf { it.id.startsWith("quick") }
         return alertTiles() + groups.flatMap { g ->
             val heading = if (sent != null && (sent.title.endsWith(g.name) || groups.size == 1)) "${g.name} · ${sent.title}" else g.name
-            g.messages.map { q ->
+            val n = app.buddies.maps.value[g.id]?.buddies?.size ?: 0
+            val where = if (g.share) listOf(folder(WHERE + g.id, "Where everyone is",
+                if (n == 0) "Nobody on the road" else "$n on the road", tile(R.drawable.ic_group, SLATE), heading)) else emptyList()
+            where + g.messages.map { q ->
                 folder("$QM_ASK${g.id}:${q.id}", q.text, if (q.position) "+ your position" else null,
                     tile(if (q.sos) R.drawable.ic_warning else R.drawable.ic_group, if (q.sos) RED else BLUE), heading, GRID)
             }
@@ -461,6 +478,7 @@ class PillionMediaService : MediaLibraryService() {
         const val QM_YES = "qmy:"      // qmy:<group>:<message>, send it
         const val QM_NO = "qmn:"
         const val BUDDY = "bud:"       // bud:<id>, a buddy's message: say it again
+        const val WHERE = "where:"     // where:<group>, the buddies on its map as a list
         private val AMBER = 0xFFB45309.toInt()
 
         /** YES / NO from a controller (the PC test rig's head unit, steering-wheel apps). */

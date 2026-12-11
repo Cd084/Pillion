@@ -34,7 +34,7 @@ else:
     rider["persona"].update(
         about="I ride a motorbike to work most days. I can't type while riding.",
         contacts=[
-            {"id": "c1", "match": "Sarah", "notes": "My partner.", "address": "", "blocked": False},
+            {"id": "c1", "match": "Alex", "notes": "My partner.", "address": "", "blocked": False},
             {"id": "c2", "match": "Jordan", "notes": "Riding buddy, plans weekend rides.", "address": "", "blocked": False},
             {"id": "c3", "match": "Pat", "notes": "My manager at work.", "address": "", "blocked": False},
             {"id": "c4", "match": "Unknown Promo", "notes": "Spam.", "address": "", "blocked": True},

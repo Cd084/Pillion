@@ -54,7 +54,7 @@ many options and which kinds; follow it exactly.
 
 "summary": if the input has "write_a_summary": true, a spoken summary of the \
 new messages (those since the user last wrote) in at most 25 words, in the \
-third person ("Sarah says dinner moved to 7 and asks if you can bring wine."). \
+third person ("Alex says dinner moved to 7 and asks if you can bring wine."). \
 Keep names, times, places and questions. If write_a_summary is false, "".
 
 Each option is either:
@@ -62,7 +62,7 @@ Each option is either:
 user's voice and in {language}. "text" is the full message. "label" is a very \
 short version (max 6 words) for the screen. "answers" is [].
 - kind "question": a question for the user, answerable with YES or NO, whose \
-answer tells you what to write (e.g. "Are you heading to Sarah's place?", \
+answer tells you what to write (e.g. "Are you heading to Alex's place?", \
 "Do you want to say yes to dinner?"). "text" is the question, "label" a \
 max-6-word version, and "answers" is ["Yes", "No"].
 

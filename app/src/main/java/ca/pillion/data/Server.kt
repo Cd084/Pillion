@@ -104,7 +104,8 @@ private data class SetApp(val on: Boolean)
 data class QuickMsg(val id: String, val text: String, val position: Boolean = false, val sos: Boolean = false)
 
 @Serializable
-data class Buddy(val id: String, val name: String, val me: Boolean = false, val owner: Boolean = false)
+data class Buddy(val id: String, val name: String, val me: Boolean = false, val owner: Boolean = false,
+                 val sharing: Boolean = false)
 
 /** A buddy group. [owner]: the user started it (and can change it). [code]: the
  *  4-digit join code. [ends]: when it's deleted (unix seconds) unless two of its
@@ -113,7 +114,24 @@ data class Buddy(val id: String, val name: String, val me: Boolean = false, val 
 data class BuddyGroup(val id: String, val name: String, val members: List<Buddy> = emptyList(),
                       val messages: List<QuickMsg> = emptyList(), val owner: Boolean = false,
                       val code: String = "", val max_members: Int = 20, val ends: Long = 0,
-                      val last_trip: Long? = null, val first_ride: Long? = null)
+                      val last_trip: Long? = null, val first_ride: Long? = null,
+                      /** The user shows where they are on this group's map while on the road. */
+                      val share: Boolean = false,
+                      /** Only show buddies within this many km on the map (0: any distance). */
+                      val map_km: Int = 0)
+
+/** Where a buddy was on the road, [age] seconds ago. [heading]: degrees, when moving. */
+@Serializable
+data class BuddySpot(val id: String, val name: String, val lat: Double, val lon: Double, val speed: Double = 0.0,
+                     val heading: Double? = null, val age: Int = 0)
+
+/** A group's map: the buddies on the road who show theirs (only if the user shows theirs too). */
+@Serializable
+data class GroupMap(val sharing: Boolean = false, val map_km: Int = 0, val me: BuddySpot? = null,
+                    val buddies: List<BuddySpot> = emptyList(), val others_sharing: Int = 0)
+
+@Serializable
+private data class GroupMine(val share: Boolean? = null, val map_km: Int? = null)
 
 /** A new quick message for a group being made or changed (the server gives it its id). */
 @Serializable
@@ -127,7 +145,7 @@ private data class GroupEdit(val name: String? = null, val messages: List<QuickD
 private data class JoinCode(val code: String)
 
 @Serializable
-private data class Here(val lat: Double, val lon: Double, val speed: Double)
+private data class Here(val lat: Double, val lon: Double, val speed: Double, val heading: Double? = null)
 
 @Serializable
 private data class GroupsReply(val groups: List<BuddyGroup> = emptyList())
@@ -278,10 +296,24 @@ class Server(private val settings: Settings) {
     /** Leave ([who] = your own id), or the owner removes someone. */
     suspend fun removeFromGroup(id: String, who: String) { call("DELETE", "/api/groups/$id/members/$who") }
 
-    /** On the road: where the phone is, so the server can tell when buddies travel together. */
+    /** On the road: where the phone is, so the server can tell when buddies travel
+     *  together, and for the maps of groups the user shows theirs on. */
     suspend fun here(fix: Fix) {
-        call("POST", "/api/groups/here", json.encodeToString(Here.serializer(), Here(fix.lat, fix.lon, fix.speed_mps ?: 0.0)))
+        call("POST", "/api/groups/here", json.encodeToString(Here.serializer(),
+            Here(fix.lat, fix.lon, fix.speed_mps ?: 0.0, fix.bearing?.takeIf { (fix.speed_mps ?: 0.0) >= 1.0 })))
     }
+
+    /** Off the road: off every group map now. */
+    suspend fun gone() { call("DELETE", "/api/groups/here") }
+
+    /** A group's map: where the buddies showing theirs are. */
+    suspend fun groupMap(id: String): GroupMap =
+        json.decodeFromString(GroupMap.serializer(), call("GET", "/api/groups/$id/map"))
+
+    /** The user's own choices for a group: show me on its map, show buddies within [mapKm] km. */
+    suspend fun setMine(id: String, share: Boolean? = null, mapKm: Int? = null): BuddyGroup =
+        json.decodeFromString(BuddyGroup.serializer(), call("PUT", "/api/groups/$id/me",
+            json.encodeToString(GroupMine.serializer(), GroupMine(share, mapKm))))
 
     /** Quick messages from buddies after [after]; waits up to [wait] s for one. */
     suspend fun groupInbox(after: Long, wait: Int): BuddyInbox =
@@ -328,7 +360,7 @@ class Settings(context: Context) {
         set(v) = prefs.edit().putBoolean("always_on", v).apply()
     /**
      * How much is said out loud:
-     *  announce - "New WhatsApp message from Sarah", then the rider taps Read / Summary
+     *  announce - "New WhatsApp message from Alex", then the rider taps Read / Summary
      *  all      - read the message and the options straight away
      *  off      - nothing
      */
@@ -343,6 +375,11 @@ class Settings(context: Context) {
     var speechRate: Float
         get() = prefs.getFloat("speech_rate", 1.0f)
         set(v) = prefs.edit().putFloat("speech_rate", v).apply()
+    /** How speech plays: "guidance" (like a navigation voice) or "media"
+     *  (like music; for cars that keep the navigation voice silent). */
+    var carAudio: String
+        get() = prefs.getString("car_audio", "guidance") ?: "guidance"
+        set(v) = prefs.edit().putString("car_audio", v).apply()
     /** Phone calendars the rider has unticked. */
     var hiddenCalendars: Set<Long>
         get() = prefs.getStringSet("hidden_calendars", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()

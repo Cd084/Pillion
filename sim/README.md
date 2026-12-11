@@ -37,7 +37,7 @@ notification access, and starts Sim Chat.
   ▶ on the now-playing bar (Pillion keeps that bar empty in Android Auto), and go back. Lists refresh when Pillion says they
   changed, as in the car. **Pillion said** under the screen shows each line Pillion
   speaks (debug builds log it), so you can follow the spoken side without the audio.
-- **Messages:** send a message from Sarah, Mum, Jordan, Pat, the Family group or a
+- **Messages:** send a message from Alex, Mum, Jordan, Pat, the Family group or a
   blocked spammer, or type your own. `@long` sends a long one, to test the summary.
   The scenarios cover one message, a burst, a follow-up, long, group and blocked.
   **They answer back:** after Pillion sends a reply, the contact answers a few
@@ -51,7 +51,7 @@ notification access, and starts Sim Chat.
   time-out, "error" returns a 500, "garbage" returns a reply with no JSON, and
   "ollama" passes requests to a real Ollama. You can see the last prompt Pillion
   sent and the options that came back.
-- **Ride (emulator only):** park at home, the office or Sarah's, or drive between
+- **Ride (emulator only):** park at home, the office or Alex's, or drive between
   them at a set speed. The server works out the ETA from this position.
 - **Log:** Pillion's lines from the phone, the server's lines, and the hub's own
   lines, with filters.

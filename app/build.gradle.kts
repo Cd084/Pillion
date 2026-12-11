@@ -21,8 +21,8 @@ android {
         applicationId = "ca.pillion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.12.1"
+        versionCode = 17
+        versionName = "0.13.1"
     }
 
     signingConfigs {
@@ -60,6 +60,8 @@ android {
         }
         release {
             isMinifyEnabled = true
+            // Phones only (the map library's x86 code is for PC emulators, debug builds).
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
@@ -110,6 +112,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // The scanner brings an old Fragment; the Activity Result API needs 1.3+.
     implementation("androidx.fragment:fragment-ktx:1.8.9")
+    // The buddy map: OpenStreetMap maps, no Google key or account.
+    implementation("org.maplibre.gl:android-sdk:13.8.0")
 
     testImplementation("junit:junit:4.13.2")
 }

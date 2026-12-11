@@ -6,12 +6,15 @@ import android.util.Log
 import ca.pillion.App
 import ca.pillion.data.BuddyGroup
 import ca.pillion.data.BuddyMsg
+import ca.pillion.data.BuddySpot
 import ca.pillion.data.Fix
+import ca.pillion.data.GroupMap
 import ca.pillion.data.QuickDraft
 import ca.pillion.data.QuickMsg
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -36,6 +40,11 @@ import kotlin.math.sqrt
  * so one arrives within a second or two and is read out straight away. Off
  * the road it checks every few minutes, only if the user is in a group, and
  * shows a notification instead.
+ *
+ * The group map: on the road the phone says where it is, every 15 seconds if
+ * the user shows theirs on any group's map (otherwise once a minute, only so
+ * the server can tell when buddies travel together), and fetches those maps.
+ * Leaving the road takes the user off the maps straight away.
  */
 class Buddies(private val app: App, private val scope: CoroutineScope) {
     private val prefs = app.getSharedPreferences("pillion_buddies", Context.MODE_PRIVATE)
@@ -56,6 +65,10 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
     /** A buddy's quick message arrived while on the road: say it. */
     val arrived = _arrived.asSharedFlow()
 
+    private val _maps = MutableStateFlow<Map<String, GroupMap>>(emptyMap())
+    /** Group maps by group id, as last fetched (on the road, or while a map is open). */
+    val maps: StateFlow<Map<String, GroupMap>> = _maps
+
     /** What was last sent, for the screens: group id, text, when (elapsed ms). */
     @Volatile var lastSent: Triple<String, String, Long>? = null
 
@@ -63,7 +76,7 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
     private var last: Long = prefs.getLong("last", -1)
     private var groupsLoaded = 0L
 
-    fun start() { scope.launch { loop() } }
+    fun start() { scope.launch { loop() }; scope.launch { whereLoop() } }
 
     /** On or off the road changed (or settings did): check now. */
     fun wake() { groupsLoaded = 0; wake.trySend(Unit) }
@@ -97,6 +110,18 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
                        firstRide: Long? = null): BuddyGroup =
         app.server.updateGroup(id, name, messages, newCode, firstRide).also { changed() }
     suspend fun end(id: String) { app.server.endGroup(id); changed() }
+    /** Show me on the group's map (while on the road), and how far away buddies may be. */
+    suspend fun setMine(id: String, share: Boolean? = null, mapKm: Int? = null): BuddyGroup =
+        app.server.setMine(id, share, mapKm).also { changed() }
+
+    /** Fetch one group's map now (an open map screen does this every few seconds). */
+    suspend fun loadMap(id: String): GroupMap? = runCatching { app.server.groupMap(id) }
+        .onSuccess { m -> _maps.update { it + (id to m) } }
+        .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "map", it) }
+        .getOrNull()
+
+    /** Anyone showing on a group map the user shows theirs on. */
+    val sharing get() = _groups.value.any { it.share }
     suspend fun remove(id: String, who: String) { app.server.removeFromGroup(id, who); changed() }
 
     private suspend fun changed() { refresh(); wake.trySend(Unit) }
@@ -112,7 +137,6 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
             val age = SystemClock.elapsedRealtime() - groupsLoaded
             if (groupsLoaded == 0L || age > if (onRoad) ROAD_GROUPS_MS else IDLE_GROUPS_MS) refresh()
             if (_groups.value.isEmpty()) { pause(if (onRoad) 60_000 else IDLE_MS); continue }
-            if (onRoad) sayWhere()
             try {
                 val r = app.server.groupInbox(last, if (onRoad) LONG_POLL_S else 0)
                 // A fresh install starts from now: nothing old is read out.
@@ -132,14 +156,31 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
 
     private var saidWhere = 0L
 
-    /** About once a minute on the road: where the phone is, so the server can
-     *  tell when buddies are travelling together (that keeps the group going). */
-    private suspend fun sayWhere() {
-        val now = SystemClock.elapsedRealtime()
-        if (saidWhere != 0L && now - saidWhere < HERE_MS) return
-        val fix = app.location.fix() ?: return
-        saidWhere = now
-        runCatching { app.server.here(fix) }.onSuccess { Log.i(TAG, "position sent") }.onFailure { if (it is CancellationException) throw it; Log.w(TAG, "here", it) }
+    /** On the road: where the phone is, so the server can tell when buddies are
+     *  travelling together (that keeps the group going) and for the group maps.
+     *  Every 15 s when the user is on a group map, otherwise once a minute. */
+    private suspend fun whereLoop() {
+        var wasOnRoad = false
+        while (scope.isActive) {
+            val onRoad = app.active && _groups.value.isNotEmpty() && app.settings.serverUrl.isNotBlank()
+            if (onRoad) {
+                val now = SystemClock.elapsedRealtime()
+                if (saidWhere == 0L || now - saidWhere >= if (sharing) MAP_MS else HERE_MS) {
+                    app.location.fix()?.let { fix ->
+                        saidWhere = now
+                        runCatching { app.server.here(fix) }.onSuccess { Log.i(TAG, "position sent") }
+                            .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "here", it) }
+                    }
+                }
+                _groups.value.filter { it.share }.forEach { loadMap(it.id) }
+            } else if (wasOnRoad) {
+                saidWhere = 0L
+                _maps.value = emptyMap()
+                runCatching { app.server.gone() }.onFailure { if (it is CancellationException) throw it; Log.w(TAG, "gone", it) }
+            }
+            wasOnRoad = onRoad
+            delay(MAP_MS)
+        }
     }
 
     private suspend fun pause(ms: Long) { withTimeoutOrNull(ms) { wake.receive() } }
@@ -159,6 +200,7 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
         private const val TAG = "Pillion.Buddies"
         private const val LONG_POLL_S = 25
         private const val HERE_MS = 60_000L
+        private const val MAP_MS = 15_000L
         private const val IDLE_MS = 3 * 60_000L
         private const val ROAD_GROUPS_MS = 2 * 60_000L
         private const val IDLE_GROUPS_MS = 15 * 60_000L
@@ -181,6 +223,47 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
             me ?: return null
             return describe(me.lat, me.lon, lat, lon)
         }
+
+        /** A buddy on the map, from [me], for a screen: "2.4 km behind", "800 m
+         *  north", "right by you"; with ", 3 min ago" when it's old. Ahead or
+         *  behind when the user is moving, otherwise a compass direction. */
+        fun near(me: Fix?, b: BuddySpot): String {
+            val ago = if (b.age >= 90) ", ${b.age / 60} min ago" else ""
+            me ?: return "on the road$ago"
+            val (metres, bearing) = distance(me.lat, me.lon, b.lat, b.lon)
+            if (metres < 150) return "right by you$ago"
+            val dist = when {
+                metres < 1000 -> "${(metres / 50).roundToInt() * 50} m"
+                metres < 10_000 -> "${"%.1f".format(metres / 1000)} km"
+                else -> "${(metres / 1000).roundToInt()} km"
+            }
+            val heading = me.bearing?.takeIf { (me.speed_mps ?: 0.0) >= 3.0 }
+            val dir = if (heading != null) {
+                val turn = (bearing - heading + 540) % 360 - 180
+                when {
+                    abs(turn) <= 45 -> "ahead"
+                    abs(turn) >= 135 -> "behind"
+                    turn > 0 -> "to your right"
+                    else -> "to your left"
+                }
+            } else compass(bearing)
+            return "$dist $dir$ago"
+        }
+
+        /** Metres and compass bearing (degrees) from one point to another. */
+        fun distance(myLat: Double, myLon: Double, lat: Double, lon: Double): Pair<Double, Double> {
+            val r = 6_371_000.0
+            val p1 = Math.toRadians(myLat); val p2 = Math.toRadians(lat)
+            val dp = p2 - p1; val dl = Math.toRadians(lon - myLon)
+            val a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+            val metres = 2 * r * atan2(sqrt(a), sqrt(1 - a))
+            val bearing = (Math.toDegrees(atan2(sin(dl) * cos(p2), cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl))) + 360) % 360
+            return metres to bearing
+        }
+
+        private fun compass(bearing: Double) =
+            listOf("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")[
+                ((bearing + 22.5) / 45).toInt() % 8]
 
         fun describe(myLat: Double, myLon: Double, lat: Double, lon: Double): String {
             val r = 6_371_000.0

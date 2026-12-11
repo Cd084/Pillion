@@ -84,7 +84,7 @@ button.small { padding:4px 10px; font-size:13px; }
     <option value="bicycle">Bicycle</option><option value="car">Car</option><option value="van">Van</option>
     <option value="truck">Truck or lorry</option><option value="bus">Bus or coach</option><option value="tractor">Tractor or farm machine</option>
     <option value="machine">Work machine (digger, forklift...)</option><option value="boat">Boat</option><option value="other">Something else</option></select>
-  <label>About you</label><textarea id="p-about" placeholder="e.g. I commute to work; my partner Sarah and I live together."></textarea>
+  <label>About you</label><textarea id="p-about" placeholder="e.g. I commute to work; my partner Alex and I live together."></textarea>
   <div class="row">
     <div><label>Your work</label><input id="p-work" placeholder="e.g. site manager at a builder, start at 7"></div>
     <div><label>Your usual week</label><input id="p-routine" placeholder="e.g. to work Mon–Fri, gym Tue and Thu evenings"></div>
@@ -205,7 +205,7 @@ button.small { padding:4px 10px; font-size:13px; }
   <h2>Try it</h2>
   <p class="hint">Sends a made-up message to your AI and shows what you'd hear. Save first if you changed anything.</p>
   <div class="row">
-    <div><label>From</label><input id="t-sender" value="Sarah"></div>
+    <div><label>From</label><input id="t-sender" value="Alex"></div>
     <div><label>Message</label><input id="t-text" value="when will you be home?"></div>
   </div>
   <div class="row">
@@ -445,6 +445,7 @@ function renderGroups() {
       ${SHOWN === g.id ? sharePanel(g, i) : ""}
       <p>${members} <span class="dim">${g.members.length} of ${g.max_members}.${others.length ? "" : " Nobody else yet: invite buddies."}</span></p>
       <p class="dim">${endsText(g)}</p>
+      ${mapBox(g, i)}
       <label>Quick messages</label>${msgs}
     </div>`;
   }).join("") || '<p class="dim">You\'re not in any buddy groups.</p>';
@@ -464,6 +465,20 @@ function renderGroups() {
       <div style="flex:0 0 auto"><button class="small" type="button" onclick="joinGroup()">Join</button></div>
     </div>`;
 }
+const KM = [0, 5, 10, 25, 50, 100, 250];
+function mapBox(g, i) {
+  const showing = g.members.filter(m => m.sharing && !m.me).map(m => esc(m.name));
+  return `<label>Group map</label>
+    <div class="row" style="align-items:center">
+      <div style="flex:0 0 auto"><label style="margin:0"><input type="checkbox" ${g.share ? "checked" : ""}
+        onchange="setMine(${i}, {share: this.checked})"> Show where I am to the group while I'm on the road</label></div>
+      <div style="flex:0 0 auto">Show buddies within <select onchange="setMine(${i}, {map_km: +this.value})">${
+        KM.map(k => `<option value="${k}" ${k === (g.map_km || 0) ? "selected" : ""}>${k ? k + " km" : "any distance"}</option>`).join("")}</select></div>
+    </div>
+    <p class="dim">${showing.length ? "Showing theirs: " + showing.join(", ") + "." : "Nobody else is showing theirs yet."}
+      Only people who show theirs see the others. The map is in the Pillion app (Buddy groups, Map).</p>`;
+}
+const setMine = (i, body) => groupCall(() => api(`/rider/api/groups/${G[i].id}/me`, {method: "PUT", body: JSON.stringify(body)}));
 async function groupCall(f) { $("g-error").textContent = ""; try { await f(); } catch (e) { $("g-error").textContent = e.message; } loadGroups(); }
 const createGroup = () => groupCall(async () => {
   const g = await api("/rider/api/groups", {method: "POST",

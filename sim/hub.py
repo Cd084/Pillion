@@ -72,7 +72,7 @@ def log(source: str, text: str, level: str = "I") -> None:
 
 # Made-up people. "replies" are what they say back, in turn, after the rider answers.
 CONTACTS = {
-    "sarah": {"title": "Sarah", "opener": "Hey, when will you be home?",
+    "alex": {"title": "Alex", "opener": "Hey, when will you be home?",
               "replies": ["Ok great, see you then", "Can you grab milk on the way?", "👍"]},
     "mum": {"title": "Mum", "opener": "Are you coming for dinner on Sunday? Dad's doing a roast.",
             "replies": ["Lovely! 6 o'clock then", "Ride safe x"]},
@@ -80,7 +80,7 @@ CONTACTS = {
                "replies": ["Sweet, meet at the usual gas station?", "I'll bring coffee"]},
     "boss": {"title": "Pat (work)", "opener": "Quick one - can you join the 3pm call?",
              "replies": ["Thanks, I'll send the invite", "No worries"]},
-    "family": {"title": "Family", "group": True, "from": "Sarah",
+    "family": {"title": "Family", "group": True, "from": "Alex",
                "opener": "Who's picking the kids up today?",
                "replies": ["Thanks!", "Mum: I can do Thursday"]},
     "promo": {"title": "Unknown Promo", "opener": "WIN a FREE cruise!!! Reply YES now",
@@ -187,7 +187,7 @@ async def chat_reply(body: dict):
 
 @app.post("/chat/send")
 async def chat_send(body: dict):
-    cid = (body.get("conv") or "sarah").strip().lower()
+    cid = (body.get("conv") or "alex").strip().lower()
     text = (body.get("text") or "").strip() or CONTACTS.get(cid, {}).get("opener", "Hello")
     if text == "@long":
         text = LONG_TEXT
@@ -212,10 +212,10 @@ async def chat_bounce(body: dict):
 
 
 SCENARIOS = {
-    "one": [(0, "sarah", None)],
-    "burst": [(0, "sarah", None), (3, "jordan", None), (6, "boss", None)],
-    "followup": [(0, "sarah", "Hey, when will you be home?"), (4, "sarah", "Also did you see my text about the car?")],
-    "long": [(0, "sarah", "@long")],
+    "one": [(0, "alex", None)],
+    "burst": [(0, "alex", None), (3, "jordan", None), (6, "boss", None)],
+    "followup": [(0, "alex", "Hey, when will you be home?"), (4, "alex", "Also did you see my text about the car?")],
+    "long": [(0, "alex", "@long")],
     "group": [(0, "family", None)],
     "blocked": [(0, "promo", None)],
 }
@@ -314,7 +314,7 @@ class HA:
 
 HOME = (49.2827, -123.1207)   # made-up home: downtown Vancouver
 OFFICE = (49.2488, -123.0016)  # made-up office: Burnaby
-FRIEND = (49.3200, -123.0724)  # made-up "Sarah's place": North Vancouver
+FRIEND = (49.3200, -123.0724)  # made-up "Alex's place": North Vancouver
 HASS = HA()
 
 
@@ -566,7 +566,7 @@ def route(a: tuple, b: tuple, kmh: float) -> list[tuple]:
     return pts
 
 
-PLACES = {"home": HOME, "office": OFFICE, "sarah": FRIEND}
+PLACES = {"home": HOME, "office": OFFICE, "alex": FRIEND}
 
 
 @app.post("/gps")

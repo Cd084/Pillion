@@ -37,7 +37,7 @@ enum class Phase { THINKING, READY, FAILED }
 /**
  * Where the rider is in answering a message. Every step is a YES / NO choice:
  *
- *  ANNOUNCE "New message from Sarah on WhatsApp.         YES → INTRO, NO → leave it
+ *  ANNOUNCE "New message from Alex on WhatsApp.         YES → INTRO, NO → leave it
  *            Would you like to listen to it?"
  *  INTRO    the message, "I have 2 replies. Hear them?"   YES → first reply, NO → no reply
  *  OFFER    "Reply one: …. Send it?"                     YES → send, NO → next reply
@@ -93,10 +93,10 @@ data class Conversation(
     /** Long enough that a summary is offered first. */
     val isLong: Boolean get() = words > LONG_WORDS
 
-    /** "Sarah" or "Sarah in Family". */
+    /** "Alex" or "Alex in Family". */
     val from: String get() = if (isGroup && title != sender) "$sender in $title" else sender
 
-    /** Who a reply goes to: "Sarah", or "the group Family". */
+    /** Who a reply goes to: "Alex", or "the group Family". */
     val to: String get() = if (isGroup) "the group ${title.ifBlank { "chat" }}" else sender
 
     companion object { const val LONG_WORDS = 40 }
@@ -297,7 +297,7 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
 
 /** Everything Pillion says, in one place. */
 object Speech {
-    /** "New message from Sarah on WhatsApp. Would you like to listen to it?" */
+    /** "New message from Alex on WhatsApp. Would you like to listen to it?" */
     fun announce(c: Conversation): String {
         val named = c.isGroup && c.title != c.sender
         val what = "New ${if (c.isLong) "long " else ""}${if (c.isGroup && !named) "group " else ""}message"
@@ -305,7 +305,7 @@ object Speech {
         return "$what from $who on ${c.app}. Would you like to listen to it?"
     }
 
-    /** "Sarah says: ..." (everything since the rider last wrote) */
+    /** "Alex says: ..." (everything since the rider last wrote) */
     fun message(c: Conversation) = "${c.from} says: ${c.newText}"
 
     /** The message, or for a long one its summary. */

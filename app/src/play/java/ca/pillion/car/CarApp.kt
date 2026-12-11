@@ -46,11 +46,13 @@ import kotlinx.coroutines.launch
  * Play build: Android Auto only shows these for apps installed from Play).
  *
  * One screen with four tabs, like the phone's road screen:
- *  - **Messages**: the question on show ("Sarah: Listen to it?") with YES, NO
+ *  - **Messages**: the question on show ("Alex: Listen to it?") with YES, NO
  *    and Say it again; buddies' recent quick messages; others waiting.
  *  - **Home**: Home Assistant buttons as tiles, coloured by state.
  *  - **Apps**: switch messaging apps on and off.
- *  - **Group**: buddy groups' quick messages (tap, then YES; S.O.S. asks twice).
+ *  - **Group**: buddy groups' quick messages (tap, then YES; S.O.S. asks twice),
+ *    and "Where everyone is" for groups the user shows themselves on: a list
+ *    ("Sam, 2.4 km behind"). Only POI and navigation apps may draw maps in the car.
  *
  * What happens is all in [ca.pillion.ride.Ride], shared with the phone's road
  * screen and the GitHub build's media screens; this only draws it.
@@ -72,6 +74,12 @@ class PillionSession : Session() {
         app.checkCar()
         app.updateRiding()
         return TabsScreen(carContext)
+    }
+
+    /** The car pop-up for a new message was tapped: back to the main screen
+     *  (its Messages tab is already showing the new message). */
+    override fun onNewIntent(intent: Intent) {
+        carContext.getCarService(androidx.car.app.ScreenManager::class.java).popToRoot()
     }
 }
 
@@ -100,7 +108,7 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
                 jobs += s.launch { app.inbox.items.collect { invalidate() } }
                 jobs += s.launch {
                     ride.card.collect { c ->
-                        // A result ("Sent to Sarah", "Garage: opening") pops up as a toast.
+                        // A result ("Sent to Alex", "Garage: opening") pops up as a toast.
                         if (c.id != lastCard && c.conv == null && c.id != "idle") carContext.toast("${c.title}${if (c.subtitle.isNotBlank()) " · ${c.subtitle}" else ""}")
                         lastCard = c.id
                         invalidate()
@@ -109,6 +117,7 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
                 jobs += s.launch { ride.buttons.collect { if (tab == HOME) invalidate() } }
                 jobs += s.launch { app.rules.rules.collect { if (tab == APPS) invalidate() } }
                 jobs += s.launch { app.buddies.groups.collect { if (tab == GROUP) invalidate() } }
+                jobs += s.launch { app.buddies.maps.collect { if (tab == GROUP) invalidate() } }
                 jobs += s.launch {
                     app.buddies.alerts.collect { if (it.isNotEmpty()) tab = MESSAGES; invalidate() }
                 }
@@ -268,6 +277,19 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
         if (groups.isEmpty()) return MessageTemplate.Builder("No buddy groups. Start or join one in the Pillion app (Buddy groups).")
             .setIcon(carContext.icon(R.drawable.ic_group)).build()
         val items = ItemList.Builder()
+        val fix = app.location.fix()
+        groups.filter { it.share }.forEach { g ->
+            val buddies = app.buddies.maps.value[g.id]?.buddies.orEmpty()
+            val nearest = buddies.minByOrNull { b -> fix?.let { Buddies.distance(it.lat, it.lon, b.lat, b.lon).first } ?: 0.0 }
+            items.addItem(GridItem.Builder().setTitle(if (groups.size > 1) "Where's ${g.name}" else "Where everyone is")
+                .setText(when {
+                    nearest == null -> "Nobody on the road"
+                    buddies.size == 1 -> "${nearest.name}, ${Buddies.near(fix, nearest)}"
+                    else -> "${buddies.size} on the road"
+                })
+                .setImage(carContext.tile(R.drawable.ic_group, Look.SLATE), GridItem.IMAGE_TYPE_LARGE)
+                .setOnClickListener { screenManager.push(WhereScreen(carContext, g.id)) }.build())
+        }
         groups.forEach { g ->
             g.messages.forEach { q ->
                 items.addItem(GridItem.Builder().setTitle(q.text)
@@ -300,6 +322,45 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
         const val APPS = "apps"
         const val GROUP = "group"
         private val AMBER = 0xFFB45309.toInt()
+    }
+}
+
+/**
+ * Where the buddies showing theirs are, nearest first: "Sam · 2.4 km behind".
+ * A list, since only POI and navigation apps may draw a map in the car.
+ */
+class WhereScreen(ctx: CarContext, private val groupId: String) : Screen(ctx) {
+    private val app get() = carContext.applicationContext as App
+
+    init {
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            private var job: Job? = null
+            override fun onStart(owner: LifecycleOwner) {
+                job = lifecycleScope.launch { app.buddies.maps.collect { invalidate() } }
+                lifecycleScope.launch { app.buddies.loadMap(groupId) }
+            }
+            override fun onStop(owner: LifecycleOwner) { job?.cancel() }
+        })
+    }
+
+    override fun onGetTemplate(): Template {
+        val g = app.buddies.group(groupId)
+        val fix = app.location.fix()
+        val buddies = app.buddies.maps.value[groupId]?.buddies.orEmpty()
+            .sortedBy { b -> fix?.let { Buddies.distance(it.lat, it.lon, b.lat, b.lon).first } ?: 0.0 }
+        val limit = runCatching {
+            carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        }.getOrDefault(6)
+        val items = ItemList.Builder()
+        if (buddies.isEmpty()) items.setNoItemsMessage("Nobody who shows where they are is on the road right now.")
+        buddies.take(limit).forEach { b ->
+            items.addItem(Row.Builder().setTitle(b.name).addText(Buddies.near(fix, b))
+                .setImage(carContext.tile(R.drawable.ic_group, Look.BLUE)).build())
+        }
+        return ListTemplate.Builder().setSingleList(items.build())
+            .setTitle(g?.name ?: "Where everyone is")
+            .setHeaderAction(Action.BACK)
+            .build()
     }
 }
 

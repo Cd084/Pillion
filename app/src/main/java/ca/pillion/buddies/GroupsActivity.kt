@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +65,8 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,6 +75,7 @@ import java.util.Locale
 /**
  * Buddy groups on the phone: start one (name and quick messages), invite
  * buddies with its 4-digit code or QR code, join one, change, leave or end it.
+ * Each group has a map of the buddies on the road who show where they are.
  * Also opens for pillion://join/1234 links (a group's QR code scanned with the
  * phone's camera).
  */
@@ -82,6 +89,7 @@ class GroupsActivity : ComponentActivity() {
         data class Edit(val id: String?) : Page
         data class Invite(val id: String) : Page
         data class JoinLink(val code: String) : Page
+        data class Map(val id: String) : Page
     }
 
     private var page by mutableStateOf<Page>(Page.List)
@@ -130,6 +138,12 @@ class GroupsActivity : ComponentActivity() {
             }
         }
 
+        // The map takes the whole screen (it can't scroll with the page).
+        val shown = page
+        if (shown is Page.Map) {
+            groups.firstOrNull { it.id == shown.id }?.let { MapPage(it, error, ::act) } ?: LaunchedEffect(shown) { page = Page.List }
+            return
+        }
         Column(
             Modifier.safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -140,6 +154,7 @@ class GroupsActivity : ComponentActivity() {
                 Page.List -> ListPage(groups, ::act)
                 is Page.Edit -> EditPage(groups.firstOrNull { it.id == p.id }, ::act)
                 is Page.Invite -> groups.firstOrNull { it.id == p.id }?.let { InvitePage(it, ::act) } ?: LaunchedEffect(p) { page = Page.List }
+                is Page.Map -> {}
                 is Page.JoinLink -> {
                     Text("Join the buddy group with code ${p.code}?", style = MaterialTheme.typography.titleLarge)
                     Text("Everyone in it hears the quick messages you send, and you hear theirs. You can leave whenever you like.",
@@ -181,11 +196,69 @@ class GroupsActivity : ComponentActivity() {
                     color = Color.Gray, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ page = Page.Invite(g.id) }) { Text("Invite") }
+                    OutlinedButton({ page = Page.Map(g.id) }) { Text("Map") }
                     if (g.owner) OutlinedButton({ page = Page.Edit(g.id) }) { Text("Change") }
                     else OutlinedButton({ page = Page.Edit(g.id) }) { Text("Messages") }
                 }
                 Leave(g, act)
             } }
+        }
+    }
+
+    /** The group's map: show me on it (while on the road), how far away
+     *  buddies may be, and where the ones showing theirs are. */
+    @Composable
+    private fun MapPage(g: BuddyGroup, error: String, act: (suspend () -> Unit) -> Unit) {
+        val maps by app.buddies.maps.collectAsState()
+        val m = maps[g.id]
+        var fix by remember { mutableStateOf(app.location.fix()) }
+        LaunchedEffect(g.id, g.share) {
+            while (isActive) {
+                fix = app.location.fix()
+                app.buddies.loadMap(g.id)
+                delay(10_000)
+            }
+        }
+        Column(Modifier.safeDrawingPadding().fillMaxSize()) {
+            Column(Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ page = Page.List }) { Text("‹ Back") }
+                    Text(g.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show where I am to the group while I'm on the road", Modifier.weight(1f))
+                    Switch(g.share, { on -> act { app.buddies.setMine(g.id, share = on) } })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Show buddies within")
+                    var open by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton({ open = true }) { Text(kmText(g.map_km)) }
+                        DropdownMenu(open, { open = false }) {
+                            KM.forEach { k ->
+                                DropdownMenuItem({ Text(kmText(k)) }, { open = false; act { app.buddies.setMine(g.id, mapKm = k) } })
+                            }
+                        }
+                    }
+                }
+                val others = g.members.filter { it.sharing && !it.me }.map { it.name }
+                Text(when {
+                    !g.share -> "Only people who show where they are see the others. Turn it on to see buddies who do."
+                    others.isEmpty() -> "Nobody else in the group shows theirs yet."
+                    m != null && m.buddies.isEmpty() -> "Showing theirs: ${others.joinToString(", ")}. None of them are on the road" +
+                        (if (g.map_km > 0) " within ${g.map_km} km" else "") + " right now."
+                    else -> "Showing theirs: ${others.joinToString(", ")}. Buddies show while they're on the road."
+                }, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            }
+            val me = fix?.let { MapDot(it.lat, it.lon, "You", me = true) }
+            val buddies = if (g.share) m?.buddies.orEmpty() else emptyList()
+            BuddyMap(listOfNotNull(me) + buddies.map { it.dot() }, Modifier.weight(1f).fillMaxWidth())
+            if (buddies.isNotEmpty()) Column(Modifier.padding(16.dp, 8.dp)) {
+                buddies.forEach { b -> Text("${b.name}: ${Buddies.near(fix, b)}") }
+            }
+            Text("Map © OpenStreetMap contributors, OpenFreeMap", Modifier.padding(16.dp, 4.dp),
+                color = Color.Gray, fontSize = 11.sp)
         }
     }
 
@@ -338,6 +411,10 @@ class GroupsActivity : ComponentActivity() {
     }
 
     companion object {
+        /** "Show buddies within" choices, km (0: any distance). */
+        val KM = listOf(0, 5, 10, 25, 50, 100, 250)
+        fun kmText(km: Int) = if (km == 0) "any distance" else "$km km"
+
         private const val MAX_MESSAGES = 12
 
         /** The usual quick messages a new group starts with (the server has the same). */

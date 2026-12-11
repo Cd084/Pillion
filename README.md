@@ -16,8 +16,8 @@ you usually write to them. Nothing is sent until you say YES, and it goes out
 through the app the message came from.
 
 ```
-"New message from Sarah on WhatsApp. Would you like to listen to it?"   YES
-"Sarah says: when will you be home? I have 2 replies. Hear them?"       YES
+"New message from Alex on WhatsApp. Would you like to listen to it?"   YES
+"Alex says: when will you be home? I have 2 replies. Hear them?"       YES
 "Reply one: On my way, home about 5:45 x. Send it?"                     NO
 "Reply two: Stopping for fuel, home by 6. Send it?"                     NO
 "Was either close?"                                                     YES
@@ -79,10 +79,10 @@ The screenshots show made-up people.
 
 - **Reads incoming messages** from WhatsApp, Google/Samsung Messages and Slack.
   Teams, Signal, Telegram, Messenger and Discord are listed but not yet tested.
-- **Announces before reading.** You hear "New message from Sarah on WhatsApp.
+- **Announces before reading.** You hear "New message from Alex on WhatsApp.
   Would you like to listen to it?" and answer YES or NO. Long messages offer a
   **summary** first.
-- **Group chats are clear.** "New message from Sarah in the group Family", and
+- **Group chats are clear.** "New message from Alex in the group Family", and
   every reply asks "Send reply 1 to the group?", so you know everyone will see
   it.
 - **Remembers the whole conversation.** The phone keeps each chat for as long as
@@ -130,6 +130,13 @@ The screenshots show made-up people.
   out to everyone else: "Sam in Sunday Ride: Object on the road. Sam is 400
   metres north of you." Off the road it arrives as a phone notification that
   opens their position on a map.
+- **Group map**: each member chooses whether to show where they are to the
+  group while they're on the road (off until they turn it on), and how far away
+  buddies may be and still show. Members who show theirs see the others on an
+  OpenStreetMap map in the app (**Buddy groups → Map**, or **Map** in the road
+  screen's Group tab). In the car, Android Auto only lets navigation and
+  points-of-interest apps draw maps, so the Group tab has **Where everyone is**:
+  a list like "Sam, 2.4 km behind".
 - **Home Assistant buttons**: garage door, lights, scripts, scenes. Each tap
   does the sensible thing, such as opening the garage if it's closed. A button
   can be set to ask YES/NO first.
@@ -319,7 +326,12 @@ The app's privacy policy is in [PRIVACY.md](PRIVACY.md).
   messages (and positions) after a day.
 - To tell when a group travels together, phones on the road in a buddy group
   send their position to your server about once a minute. It's kept in memory
-  only, for 5 minutes, never saved and never shown to anyone.
+  only, for 5 minutes, and never saved. It's shown only on the map of a group
+  where that member turned on "Show where I am", only to members who show
+  theirs too; then the phone sends it every 15 seconds, and leaving the road
+  takes them off the map straight away.
+- The map's tiles come from OpenFreeMap (OpenStreetMap data), with no key or
+  account. They don't carry buddies' positions: those are drawn on the phone.
 - The maps route sent with a message is only time, distance and ETA; the maps
   app doesn't share the destination.
 - Event, home and contact addresses are turned into map points with
@@ -413,8 +425,7 @@ its app list.
 - Test Waze's navigation notification (Google Maps is tested).
 - Per-user usage limits for the system AI.
 
-Bigger ideas for later (voice answers, buddy groups with maps,
-shared routes and quick messages, any vehicle) are in
+Bigger ideas for later (voice answers, shared routes for groups) are in
 [docs/IDEAS.md](docs/IDEAS.md).
 
 ## Licence

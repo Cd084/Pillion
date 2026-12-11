@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import ca.pillion.App
 import ca.pillion.R
 import ca.pillion.buddies.Buddies
+import ca.pillion.buddies.dot
 import ca.pillion.data.BuddyGroup
 import ca.pillion.data.BuddyMsg
 import ca.pillion.data.HaButton
@@ -362,7 +363,7 @@ class RideActivity : ComponentActivity() {
     }
 
     /** The group's quick messages as big tiles. Tap one, then YES to send it;
-     *  S.O.S. asks twice. */
+     *  S.O.S. asks twice. Groups the user shows themselves on have a Map. */
     @Composable
     private fun GroupTab() {
         val groups by app.buddies.groups.collectAsState()
@@ -370,7 +371,11 @@ class RideActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         var asking by remember { mutableStateOf<Pair<BuddyGroup, QuickMsg>?>(null) }
         var sure by remember { mutableStateOf(false) }
+        var mapFor by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) { app.buddies.refresh() }
+
+        val shownMap = groups.firstOrNull { it.id == mapFor && it.share }
+        if (shownMap != null) { GroupMapView(shownMap) { mapFor = null }; return }
 
         val a = asking
         if (a != null) {
@@ -397,8 +402,12 @@ class RideActivity : ComponentActivity() {
             groups.forEach { g ->
                 item(key = "h" + g.id) {
                     val n = g.members.count { !it.me }
-                    Text("${g.name} · $n ${if (n == 1) "other" else "others"}",fontSize = 18.sp, color = Color.Gray,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${g.name} · $n ${if (n == 1) "other" else "others"}", Modifier.weight(1f), fontSize = 18.sp,
+                            color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (g.share) BigButton("Map", R.drawable.ic_group, Color(0xFF1E293B),
+                            Modifier.heightIn(min = 56.dp), fontSize = 18.sp, iconSize = 24.dp, horizontal = true) { mapFor = g.id }
+                    }
                 }
                 // Two big tiles a row; S.O.S. in red.
                 g.messages.chunked(2).forEachIndexed { i, row ->
@@ -418,6 +427,26 @@ class RideActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /** A group's map on the road screen: everyone showing theirs, then how far each is. */
+    @Composable
+    private fun GroupMapView(g: BuddyGroup, back: () -> Unit) {
+        val maps by app.buddies.maps.collectAsState()
+        val fix = app.location.fix()
+        val buddies = maps[g.id]?.buddies.orEmpty()
+        LaunchedEffect(g.id) { app.buddies.loadMap(g.id) }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BigButton("Back to ${g.name}", R.drawable.ic_close, Color(0xFF1E293B), Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                fontSize = 20.sp, iconSize = 28.dp, horizontal = true, onClick = back)
+            ca.pillion.buddies.BuddyMap(listOfNotNull(fix?.let { ca.pillion.buddies.MapDot(it.lat, it.lon, "You", me = true) }) +
+                buddies.map { it.dot() }, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)))
+            if (buddies.isEmpty()) Text("Nobody showing theirs is on the road right now", fontSize = 18.sp, color = Color.Gray)
+            buddies.forEach { b ->
+                Text("${b.name}: ${Buddies.near(fix, b)}", fontSize = 20.sp, color = Color.White,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
         var mode by remember { mutableStateOf(s.speechMode) }
         var voice by remember { mutableStateOf(s.voice) }
         var rate by remember { mutableFloatStateOf(s.speechRate) }
+        var carAudio by remember { mutableStateOf(s.carAudio) }
         var hidden by remember { mutableStateOf(s.hiddenCalendars) }
         val ttsReady by app.speaker.ready.collectAsState()
         val car by app.carConnected.collectAsState()
@@ -256,7 +257,7 @@ class MainActivity : ComponentActivity() {
                         voices.forEach { v ->
                             DropdownMenuItem({ Text(Speaker.label(v)) }, {
                                 voice = v.name; s.voice = v.name; app.speaker.applyVoice(); open = false
-                                app.speaker.say("New WhatsApp message from Sarah.")
+                                app.speaker.say("New WhatsApp message from Alex.")
                             })
                         }
                     }
@@ -264,8 +265,18 @@ class MainActivity : ComponentActivity() {
                 Text("Speed: ${"%.1f".format(rate)}×", color = Color.Gray)
                 Slider(rate, { rate = (it * 10).roundToInt() / 10f }, valueRange = 0.6f..1.8f,
                     onValueChangeFinished = { s.speechRate = rate; app.speaker.applyVoice() })
-                OutlinedButton({ app.speaker.say("New long WhatsApp message from Sarah. Summary: dinner moved to our place, can you grab ice on the way home?") }) {
+                OutlinedButton({ app.speaker.say("New long WhatsApp message from Alex. Summary: dinner moved to our place, can you grab ice on the way home?") }) {
                     Text("Test voice")
+                }
+                Text("Car audio", color = Color.Gray)
+                listOf(
+                    "guidance" to "Like a navigation voice (most cars)",
+                    "media" to "Like music (try this if the car stays silent)",
+                ).forEach { (k, label) ->
+                    Row(Modifier.fillMaxWidth().clickable { carAudio = k; s.carAudio = k }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(carAudio == k, { carAudio = k; s.carAudio = k })
+                        Text(label)
+                    }
                 }
                 Text("More voices: install another text-to-speech engine or voice pack in Android settings, then pick it here.",
                     color = Color.Gray, style = MaterialTheme.typography.bodySmall)

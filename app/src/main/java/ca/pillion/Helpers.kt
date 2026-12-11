@@ -16,6 +16,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import ca.pillion.data.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.Locale
@@ -32,14 +33,24 @@ import ca.pillion.messages.Conversation
 import ca.pillion.messages.Phase
 
 /** Talks through the phone's audio, i.e. the Bluetooth earbuds (or the car). */
-class Speaker(context: Context, private val settings: Settings) {
+class Speaker(context: Context, private val settings: Settings, private val inCar: () -> Boolean = { false }) {
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val attrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+    /** Navigation-voice style by default; "media" plays like music instead
+     *  (some cars keep the navigation channel silent for non-maps apps). */
+    private fun attrs(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(if (settings.carAudio == "media") AudioAttributes.USAGE_MEDIA
+                  else AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-        .setAudioAttributes(attrs).build()
+    // Full (transient) focus, not "may duck": with ducking, Android Auto can
+    // grant focus yet keep the voice silent while an audiobook or music plays.
+    private var focus = newFocus()
+    private fun newFocus() = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        .setAudioAttributes(attrs())
+        .setOnAudioFocusChangeListener { Log.i(AUDIO, "focus change $it") }
+        .build()
+    /** Bumped by [stop] so a speech still waiting for the car's channel is dropped. */
+    private var gen = 0
     private val main = Handler(Looper.getMainLooper())
     private val after = mutableMapOf<String, () -> Unit>()
     private var n = 0
@@ -58,7 +69,7 @@ class Speaker(context: Context, private val settings: Settings) {
     }
 
     init {
-        tts.setAudioAttributes(attrs)
+        tts.setAudioAttributes(attrs())
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
             override fun onDone(id: String?) {
@@ -66,6 +77,12 @@ class Speaker(context: Context, private val settings: Settings) {
                 id?.let { after.remove(it) }?.let { main.post(it) }
             }
             @Deprecated("old API") override fun onError(id: String?) {
+                Log.w(AUDIO, "speech error")
+                audio.abandonAudioFocusRequest(focus)
+                id?.let { after.remove(it) }
+            }
+            override fun onError(id: String?, code: Int) {
+                Log.w(AUDIO, "speech error $code")
                 audio.abandonAudioFocusRequest(focus)
                 id?.let { after.remove(it) }
             }
@@ -81,14 +98,30 @@ class Speaker(context: Context, private val settings: Settings) {
         // Debug builds only: the PC test rig shows what was said.
         if (BuildConfig.DEBUG) android.util.Log.i("Pillion.Say", text)
         if (!ready.value) { pending += text to add; return }
-        audio.requestAudioFocus(focus)
+        val wasSpeaking = tts.isSpeaking
+        if (!wasSpeaking) {
+            // Settings may have changed since the last time.
+            audio.abandonAudioFocusRequest(focus)
+            focus = newFocus()
+            tts.setAudioAttributes(attrs())
+        }
+        val got = audio.requestAudioFocus(focus)
+        val car = inCar()
+        Log.i(AUDIO, "speak: focus=${if (got == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "granted" else "refused($got)"}" +
+            " usage=${settings.carAudio} car=$car")
         val id = "pillion-${n++}"
         if (then != null) after[id] = then
         if (!add) after.keys.retainAll(setOf(id)) // interrupted ones won't finish
-        tts.speak(text, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+        val mode = if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+        // In the car the head unit needs a moment to switch its channel over
+        // after the focus change, or the first words (or all of them) are lost.
+        if (car && !wasSpeaking) {
+            val g = gen
+            main.postDelayed({ if (g == gen) tts.speak(text, mode, Bundle(), id) }, CAR_LEAD_MS)
+        } else tts.speak(text, mode, Bundle(), id)
     }
 
-    fun stop() { after.clear(); tts.stop(); audio.abandonAudioFocusRequest(focus) }
+    fun stop() { gen++; after.clear(); tts.stop(); audio.abandonAudioFocusRequest(focus) }
 
     /** Voices for the phone's language, installed ones first. */
     fun voices(): List<Voice> {
@@ -109,6 +142,9 @@ class Speaker(context: Context, private val settings: Settings) {
     }
 
     companion object {
+        private const val AUDIO = "Pillion.Audio"
+        private const val CAR_LEAD_MS = 700L
+
         /** "English (United States) · iom", plus "(needs internet)" for network voices. */
         fun label(v: Voice): String {
             val code = v.name.substringAfter("-x-", v.name).substringBefore("-")
@@ -187,15 +223,16 @@ class Notifier(private val context: Context) {
             Phase.FAILED -> "${c.latest}  ·  no replies: ${c.error}"
             Phase.THINKING -> c.latest
         }.let { if (c.isLong) "Long message" else it }
-        val n = NotificationCompat.Builder(context, CHANNEL)
+        val title = "${c.sender} · ${c.app}"
+        val b = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_chat)
-            .setContentTitle("${c.sender} · ${c.app}")
+            .setContentTitle(title)
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(true) // a new message re-alerts: the inbox cancels first
             .setAutoCancel(true)
-            .build()
+        val n = ca.pillion.car.CarNotify.extend(context, b, title, if (c.isLong) "Long message" else "Tap to answer").build()
         nm.notify(c.id, 1, n)
     }
 

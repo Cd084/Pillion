@@ -424,7 +424,7 @@ async def _entities(prof: dict) -> list[dict]:
 
 async def _try(cfg: dict, prof: dict, body: dict, tz, use: str | None) -> JSONResponse | dict:
     """A made-up message, to see what the AI would offer."""
-    sender = str(body.get("sender") or "Sarah")[:60]
+    sender = str(body.get("sender") or "Alex")[:60]
     req = {
         "app": "WhatsApp", "conversation": sender, "sender": sender,
         "messages": [{"sender": sender, "text": str(body.get("text") or "when will you be home?")[:2000]}],
@@ -640,10 +640,33 @@ async def phone_group_join(body: dict, auth: tuple = Depends(phone_auth)):
 
 @app.post("/api/groups/here")
 async def phone_group_here(body: dict, auth: tuple = Depends(phone_auth)):
-    """A phone on the road, about once a minute: {lat, lon, speed} (m/s). Kept
-    in memory for a few minutes to tell when buddies travel together; never saved."""
-    together = groups.here(auth[1]["id"], body.get("lat"), body.get("lon"), body.get("speed"))
+    """A phone on the road, about once a minute (every 15 s when it's on a group
+    map): {lat, lon, speed (m/s), heading (degrees, optional)}. Kept in memory for
+    a few minutes to tell when buddies travel together and for the group maps of
+    members who show theirs; never saved."""
+    together = groups.here(auth[1]["id"], body.get("lat"), body.get("lon"), body.get("speed"), body.get("heading"))
     return {"together": together}
+
+
+@app.delete("/api/groups/here")
+async def phone_group_gone(auth: tuple = Depends(phone_auth)):
+    """The phone left the road: off every group map straight away."""
+    groups.gone(auth[1]["id"])
+    return {"ok": True}
+
+
+@app.get("/api/groups/{gid}/map")
+async def phone_group_map(gid: str, auth: tuple = Depends(phone_auth)):
+    """Where the group's members who show theirs are (only if the user shows theirs)."""
+    cfg, prof = auth
+    return _group_call(groups.positions, cfg, prof["id"], gid)
+
+
+@app.put("/api/groups/{gid}/me")
+async def phone_group_mine(gid: str, body: dict, auth: tuple = Depends(phone_auth)):
+    """The user's own choices for a group: {share?, map_km?}."""
+    cfg, prof = auth
+    return _group_call(groups.set_mine, cfg, prof["id"], gid, body)
 
 
 @app.put("/api/groups/{gid}")
@@ -869,6 +892,13 @@ async def rider_group_update(gid: str, body: dict, auth: tuple = Depends(rider_a
     """body: {name?, messages?, first_ride? (0: none), new_code?}. Only the group's owner."""
     cfg, prof, _ = auth
     return _with_qr(_group_call(groups.update, cfg, prof["id"], gid, body))
+
+
+@app.put("/rider/api/groups/{gid}/me")
+async def rider_group_mine(gid: str, body: dict, auth: tuple = Depends(rider_auth)):
+    """The rider's own choices for a group: {share?, map_km?}."""
+    cfg, prof, _ = auth
+    return _with_qr(_group_call(groups.set_mine, cfg, prof["id"], gid, body))
 
 
 @app.delete("/rider/api/groups/{gid}")

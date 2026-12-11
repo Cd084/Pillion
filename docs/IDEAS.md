@@ -18,16 +18,14 @@ Say "yes" or "no" instead of tapping. The buttons stay, and voice is optional.
   same work unlocks the buddy map in the car.
 - Wind noise: ignore anything that isn't a clear match, and ask again.
 
-## Buddies: map with friends' positions
+## Group map in the car
 
-See where the others in your group are.
+The phone has the group map (0.13.0); the car shows a list ("Sam, 2.4 km
+behind"), because Android Auto only lets navigation and points-of-interest
+(POI) apps draw maps. Pillion is in the IOT category.
 
-- Opt in per group, and share only while riding. Each person chooses a distance
-  limit (only show buddies within X km).
-- Positions go through the Pillion server; nothing is public.
-- Phone: a map. Android Auto: media apps can't draw maps, so until Pillion is a
-  proper Android Auto developer app (see Voice answers above) the car shows a
-  list instead ("Sam, 2.4 km behind").
+- Try adding the POI category, whose map template (drawn by Android Auto) can
+  show buddies as places. Google's car-app review has to accept it, and may not.
 
 ## Shared routes for group trips
 
@@ -56,3 +54,7 @@ More ideas still to come.
   a 4-digit code or QR code, up to 20 people, ending 24 hours after the last trip
   together (or after the end of its first ride date). Shared routes will be set
   by the group's creator in the same place. The map and shared routes build on these.
+- Group map (0.13.0): opt in per group, shown only while on the road and only
+  to members who show theirs; each person sets a distance limit. OpenStreetMap
+  map on the phone (MapLibre, OpenFreeMap tiles, no key); a "Where everyone is"
+  list in the car.

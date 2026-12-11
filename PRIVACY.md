@@ -1,6 +1,6 @@
 # Pillion privacy policy
 
-Effective 10 December 2026. Applies to the Pillion Android app (package
+Effective 10 December 2026 (group map added the same day). Applies to the Pillion Android app (package
 `ca.pillion`), from Google Play or from GitHub, published by cd084.
 
 ## The short version
@@ -43,8 +43,14 @@ Auto connected, or road mode on):
   replies can say when you'll arrive. The destination isn't shared.
 - In a buddy group, the phone sends its position to your server about once a
   minute, to tell when members are travelling together. The server keeps only
-  the latest position, in memory, for 5 minutes. It's never saved or shown to
-  anyone.
+  the latest position, in memory, for 5 minutes. It's never saved.
+- Group map: only if you turn on "Show where I am" for a group, your latest
+  position is shown on that group's map to its members who show theirs too,
+  while you're on the road. The phone then sends it every 15 seconds. Leaving
+  the road takes you off the map straight away; turning the switch off stops it.
+  The map itself comes from OpenFreeMap (OpenStreetMap data): the phone fetches
+  map tiles for the area on screen, which tells OpenFreeMap that area, but not
+  anyone's position.
 - A buddy group quick message marked "with position" sends your position to
   that group only. Sent quick messages and their positions are deleted after a
   day.
