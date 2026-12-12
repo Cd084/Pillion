@@ -45,7 +45,10 @@ DEFAULTS: dict[str, Any] = {
         "fallback": "",
         "timeout_s": 15,
     },
-    "eta": {"provider": "osrm", "osrm_url": "https://router.project-osrm.org", "google_key": ""},
+    # osrm_url: arrival times, and shared routes if Valhalla doesn't answer.
+    # valhalla_url: shared routes (vehicle types, avoid highways/tolls/ferries).
+    "eta": {"provider": "osrm", "osrm_url": "https://router.project-osrm.org", "google_key": "",
+            "valhalla_url": "https://valhalla1.openstreetmap.de"},
     # How event places become map points: "osm" (OpenStreetMap Nominatim, free),
     # "google" (uses the Google key above) or "off".
     "calendar": {"geocoder": "osm"},

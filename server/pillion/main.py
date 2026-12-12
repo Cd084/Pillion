@@ -26,7 +26,7 @@ import segno
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import agenda, ai, config, groups, ha, learn, ride, routes
+from . import agenda, ai, config, groups, ha, learn, ride, routes, trips
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("pillion")
@@ -605,16 +605,18 @@ def _route_call(f, *args):
 
 
 async def _plan_route(cfg: dict, prof: dict, gid: str, body: dict) -> dict:
-    """body: {name?, stops: [{name, lat, lon}]} -> the roads from OSRM, saved
-    as the group's route. Only the group's owner."""
+    """body: {name?, stops: [{name, lat, lon}], avoid?: [highways, tolls,
+    ferries]} -> the roads from the router, saved as the group's route. Only
+    the group's owner."""
     gname = _route_call(groups.check_owner, prof["id"], gid)
     stops = _route_call(routes.clean_stops, body.get("stops"))
+    avoid = routes.clean_avoid(body.get("avoid"))
     try:
-        way = await routes.plan(cfg, stops)
+        way = await routes.plan(cfg, stops, avoid, prof["persona"].get("vehicle") or "")
     except routes.RouteError as e:
         raise HTTPException(409, str(e))
     name = " ".join(str(body.get("name") or "").split())[:80] or f"{stops[0]['name']} to {stops[-1]['name']}"
-    g = _route_call(groups.set_route, cfg, prof["id"], gid, {"name": name, "stops": stops, "from_gpx": False, **way})
+    g = _route_call(groups.set_route, cfg, prof["id"], gid, {"name": name, "stops": stops, "from_gpx": False, "avoid": avoid, **way})
     log.info("%s set a %d-stop route for buddy group %s", prof["name"], len(stops), gname)
     return g
 
@@ -633,13 +635,29 @@ async def _gpx_save(cfg: dict, prof: dict, gid: str, body: dict) -> dict:
         way = routes.from_track(trk)
     else:
         try:
-            way = await routes.plan(cfg, stops)
+            way = await routes.plan(cfg, stops, [], prof["persona"].get("vehicle") or "")
         except routes.RouteError as e:
             raise HTTPException(409, str(e))
     name = " ".join(str(body.get("name") or "").split())[:80] or f"{stops[0]['name']} to {stops[-1]['name']}"
     g = _route_call(groups.set_route, cfg, prof["id"], gid, {"name": name, "stops": stops, "from_gpx": True, **way})
     log.info("%s loaded a GPX route for buddy group %s", prof["name"], gname)
     return g
+
+
+async def _ai_route(cfg: dict, prof: dict, gid: str, body: dict) -> dict:
+    """body: {ask: the trip in plain words, start?: {name, lat, lon}} -> a
+    route to check and change (not saved). Only the group's owner."""
+    _route_call(groups.check_owner, prof["id"], gid)
+    start = _route_call(routes.clean_stops, [body["start"]] if isinstance(body.get("start"), dict) else [])
+    try:
+        # Phones wait 110 s and Cloudflare cuts answers off at 100 s.
+        out = await asyncio.wait_for(trips.make(cfg, prof, str(body.get("ask") or ""), start[0] if start else None), 95)
+    except trips.TripError as e:
+        raise HTTPException(409, str(e))
+    except asyncio.TimeoutError:
+        raise HTTPException(409, "that took too long; try again (a model that's just been loaded is slow the first time)")
+    out["line"] = [list(p) for p in out["line"]]
+    return {"route": out}
 
 
 async def _places(q: str, lat: float | None, lon: float | None) -> dict:
@@ -741,6 +759,12 @@ async def phone_group_route_set(gid: str, body: dict, auth: tuple = Depends(phon
 async def phone_group_route_clear(gid: str, auth: tuple = Depends(phone_auth)):
     cfg, prof = auth
     return _route_call(groups.set_route, cfg, prof["id"], gid, None)
+
+
+@app.post("/api/groups/{gid}/route/ai")
+async def phone_ai_route(gid: str, body: dict, auth: tuple = Depends(phone_auth)):
+    cfg, prof = auth
+    return await _ai_route(cfg, prof, gid, body)
 
 
 @app.get("/api/places")
@@ -1015,6 +1039,12 @@ async def rider_group_route_file(gid: str, auth: tuple = Depends(rider_auth)):
     safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in r["name"] or "route").strip()[:60] or "route"
     return Response(routes.to_gpx(r["name"] or "Route", r["stops"], r["line"]), media_type="application/gpx+xml",
                     headers={"Content-Disposition": f'attachment; filename="{safe}.gpx"'})
+
+
+@app.post("/rider/api/groups/{gid}/route/ai")
+async def rider_ai_route(gid: str, body: dict, auth: tuple = Depends(rider_auth)):
+    cfg, prof, _ = auth
+    return await _ai_route(cfg, prof, gid, body)
 
 
 @app.get("/rider/api/places")

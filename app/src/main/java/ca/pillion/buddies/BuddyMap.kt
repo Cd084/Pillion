@@ -61,12 +61,12 @@ fun BuddySpot.dot(label: String = name) = MapDot(lat, lon, label)
  * A map with the user (amber), buddies (blue) and route stops (purple), each
  * labelled, and a group's route [line] ([[lat, lon], ...]). It fits everyone in
  * view the first time they appear, then leaves the map where the user puts it;
- * "Show everyone" fits them again. [onLongPress]: a long press on the map (to
- * add a route stop there).
+ * "Show everyone" fits them again, as does a change of [fitKey] (e.g. a new
+ * route). [onLongPress]: a long press on the map (to add a route stop there).
  */
 @Composable
 fun BuddyMap(dots: List<MapDot>, modifier: Modifier = Modifier, line: List<List<Double>> = emptyList(),
-             onLongPress: ((Double, Double) -> Unit)? = null) {
+             onLongPress: ((Double, Double) -> Unit)? = null, fitKey: Any? = null) {
     val press by rememberUpdatedState(onLongPress)
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -74,6 +74,7 @@ fun BuddyMap(dots: List<MapDot>, modifier: Modifier = Modifier, line: List<List<
     var style by remember { mutableStateOf<Style?>(null) }
     var fitted by remember { mutableStateOf(false) }
     var fitAgain by remember { mutableIntStateOf(0) }
+    LaunchedEffect(fitKey) { if (fitted) fitAgain++ }
 
     val view = remember {
         MapLibre.getInstance(context)

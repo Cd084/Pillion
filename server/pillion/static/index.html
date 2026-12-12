@@ -97,6 +97,9 @@ button.small { padding:4px 10px; font-size:13px; }
     <div><label>Google API key</label><input id="eta-google" type="password"></div>
   </div>
   <div class="row">
+    <div><label>Shared routes: Valhalla address (vehicle types, avoid highways, tolls, ferries; OSRM is used if it doesn't answer)</label><input id="eta-valhalla"></div>
+  </div>
+  <div class="row">
     <div><label>Find places (calendar events, people's and home addresses) with</label><select id="geocoder">
       <option value="osm">OpenStreetMap (free; addresses are sent to openstreetmap.org)</option>
       <option value="google">Google (uses the Google API key)</option>
@@ -229,6 +232,7 @@ function render() {
   renderProviders();
   $("public-url").value = S.public_url || ""; $("tz").value = S.timezone;
   $("eta-provider").value = S.eta.provider; $("eta-osrm").value = S.eta.osrm_url; $("eta-google").value = S.eta.google_key;
+  $("eta-valhalla").value = S.eta.valhalla_url || "";
   $("geocoder").value = S.calendar.geocoder || "osm";
 }
 function renderProviders() {
@@ -272,7 +276,8 @@ function collect() {
   S.ai.primary = $("primary").value; S.ai.fallback = $("fallback").value; S.ai.timeout_s = +$("timeout").value || 15;
   S.public_url = $("public-url").value.trim().replace(/\/+$/, "");
   S.timezone = $("tz").value.trim() || "UTC";
-  S.eta = {provider: $("eta-provider").value, osrm_url: $("eta-osrm").value.trim(), google_key: $("eta-google").value.trim()};
+  S.eta = {provider: $("eta-provider").value, osrm_url: $("eta-osrm").value.trim(), google_key: $("eta-google").value.trim(),
+           valhalla_url: $("eta-valhalla").value.trim()};
   S.calendar = {...S.calendar, geocoder: $("geocoder").value};
 }
 async function save() {

@@ -131,7 +131,15 @@ data class RouteStop(val name: String, val lat: Double, val lon: Double)
 data class GroupRoute(val name: String? = null, val stops: List<RouteStop> = emptyList(),
                       val distance_m: Double? = null, val duration_s: Double? = null,
                       val updated: Long = 0, val by: String? = null, val from_gpx: Boolean? = null,
-                      val line: List<List<Double>> = emptyList())
+                      val line: List<List<Double>> = emptyList(),
+                      /** What the roads keep off: "highways", "tolls", "ferries". */
+                      val avoid: List<String> = emptyList(),
+                      val has_highway: Boolean? = null, val has_toll: Boolean? = null, val has_ferry: Boolean? = null,
+                      /** The backup router was used, which can't avoid anything. */
+                      val avoid_ignored: Boolean? = null,
+                      val router: String? = null,
+                      /** AI routes only: what the AI says about it, and places it couldn't find. */
+                      val summary: String? = null, val missing: List<String> = emptyList())
 
 /** The next stop ahead on the group's route, [metres] along the route from here. */
 @Serializable
@@ -148,7 +156,10 @@ private data class RouteReply(val route: GroupRoute? = null)
 private data class PlacesReply(val places: List<Place> = emptyList())
 
 @Serializable
-private data class RouteEdit(val name: String, val stops: List<RouteStop>)
+private data class RouteEdit(val name: String, val stops: List<RouteStop>, val avoid: List<String> = emptyList())
+
+@Serializable
+private data class TripAsk(val ask: String, val start: RouteStop? = null)
 
 /** Where a buddy was on the road, [age] seconds ago. [heading]: degrees, when moving. */
 @Serializable
@@ -226,9 +237,11 @@ class Server(private val settings: Settings) {
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(70, TimeUnit.SECONDS)
         .build()
+    /** For AI routes, which can take a while (the server gives up at 95 s). */
+    private val slowHttp = http.newBuilder().readTimeout(110, TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
 
-    private suspend fun call(method: String, path: String, body: String? = null): String =
+    private suspend fun call(method: String, path: String, body: String? = null, slow: Boolean = false): String =
         withContext(Dispatchers.IO) {
             val base = settings.serverUrl.trimEnd('/')
             if (base.isBlank()) throw ServerError("Server address not set")
@@ -256,7 +269,7 @@ class Server(private val settings: Settings) {
                 }
                 .method(method, body?.toRequestBody(jsonType) ?: if (method == "POST") "{}".toRequestBody(jsonType) else null)
                 .build()
-            http.newCall(req).execute().use { r ->
+            (if (slow) slowHttp else http).newCall(req).execute().use { r ->
                 val text = r.body.string()
                 if (!r.isSuccessful) {
                     val detail = runCatching {
@@ -355,9 +368,17 @@ class Server(private val settings: Settings) {
         json.decodeFromString(RouteReply.serializer(), call("GET", "/api/groups/$id/route")).route
 
     /** The group's owner sets its route: the server works out the roads between the stops. */
-    suspend fun setRoute(id: String, name: String, stops: List<RouteStop>): BuddyGroup =
+    suspend fun setRoute(id: String, name: String, stops: List<RouteStop>, avoid: List<String>): BuddyGroup =
         json.decodeFromString(BuddyGroup.serializer(), call("PUT", "/api/groups/$id/route",
-            json.encodeToString(RouteEdit.serializer(), RouteEdit(name, stops))))
+            json.encodeToString(RouteEdit.serializer(), RouteEdit(name, stops, avoid))))
+
+    /** The AI makes a route from [ask] ("a twisty half-day loop with a coffee
+     *  stop"), starting at [start] (else the user's home). Not saved: it comes
+     *  back to check and change. Takes up to a minute or so. */
+    suspend fun aiRoute(id: String, ask: String, start: RouteStop?): GroupRoute =
+        json.decodeFromString(RouteReply.serializer(), call("POST", "/api/groups/$id/route/ai",
+            json.encodeToString(TripAsk.serializer(), TripAsk(ask, start)), slow = true)).route
+            ?: throw ServerError("No route came back")
 
     suspend fun clearRoute(id: String): BuddyGroup =
         json.decodeFromString(BuddyGroup.serializer(), call("DELETE", "/api/groups/$id/route"))

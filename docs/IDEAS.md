@@ -27,13 +27,6 @@ behind"), because Android Auto only lets navigation and points-of-interest
 - Try adding the POI category, whose map template (drawn by Android Auto) can
   show buddies as places. Google's car-app review has to accept it, and may not.
 
-## AI-generated routes
-
-Ask for a trip in plain words ("a twisty half-day loop from home with a
-coffee stop", "scenic way to the cabin, avoid highways") and the AI suggests a
-route with stops. It then goes through the same router as a hand-planned
-shared route (0.14.0), so you can tweak it before saving.
-
 ## More
 
 More ideas still to come.
@@ -57,3 +50,8 @@ More ideas still to come.
   web); OSRM finds the roads. Members open it in Google Maps (the stops still to
   go, 9 at a time) or any GPX app; the group map shows the line, "ahead / behind
   on the route" and "off the route"; the car gets a Next stop tile.
+- AI routes (0.15.0): describe a trip in the app or on the web; the AI reads
+  it, then picks from real towns in the area (OpenStreetMap), the server adds
+  real cafés/fuel/food, orders the stops, and trims or retries to fit the time
+  asked. Routes moved to Valhalla (vehicle type; no highways/tolls/ferries),
+  OSRM as the backup.

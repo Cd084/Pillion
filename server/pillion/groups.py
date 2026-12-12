@@ -447,7 +447,9 @@ def _route_summary(raw: str | None) -> dict | None:
     if not raw:
         return None
     r = json.loads(raw)
-    out = {k: r.get(k) for k in ("name", "stops", "distance_m", "duration_s", "updated", "by", "from_gpx")}
+    out = {k: r.get(k) for k in ("name", "stops", "distance_m", "duration_s", "updated", "by", "from_gpx",
+                                 "avoid", "has_highway", "has_toll", "has_ferry", "avoid_ignored", "router")}
+    out["avoid"] = out["avoid"] or []
     out["points"] = len(r.get("line") or [])
     return out
 
@@ -460,13 +462,14 @@ def check_owner(me: str, gid: str) -> str:
 
 def set_route(cfg: dict, me: str, gid: str, route: dict | None) -> dict:
     """The owner sets the group's route ({name, stops, line, distance_m,
-    duration_s, from_gpx}), or with None takes it away."""
+    duration_s, from_gpx, avoid, has_highway, ...}), or with None takes it away."""
     with _db() as c:
         _owned(c, gid, me, "change the route")
         if route is None:
             c.execute("UPDATE grp SET route=NULL WHERE id=?", (gid,))
         else:
-            keep = {k: route.get(k) for k in ("name", "stops", "line", "distance_m", "duration_s", "from_gpx")}
+            keep = {k: route.get(k) for k in ("name", "stops", "line", "distance_m", "duration_s", "from_gpx",
+                                              "avoid", "has_highway", "has_toll", "has_ferry", "avoid_ignored", "router")}
             keep["line"] = [list(p) for p in keep.get("line") or []]
             keep.update(updated=int(time.time()), by=_names(cfg).get(me, "Someone"))
             c.execute("UPDATE grp SET route=? WHERE id=?", (json.dumps(keep, separators=(",", ":")), gid))

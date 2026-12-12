@@ -153,8 +153,9 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
     }
 
     /** The group's owner sets or removes its route. Throws with the server's reason. */
-    suspend fun setRoute(id: String, name: String, stops: List<RouteStop>): BuddyGroup =
-        app.server.setRoute(id, name, stops).also { changed(); loadRoute(id) }
+    suspend fun setRoute(id: String, name: String, stops: List<RouteStop>, avoid: List<String>): BuddyGroup =
+        app.server.setRoute(id, name, stops, avoid).also { changed(); loadRoute(id) }
+    suspend fun aiRoute(id: String, ask: String, start: RouteStop?): GroupRoute = app.server.aiRoute(id, ask, start)
     suspend fun clearRoute(id: String): BuddyGroup =
         app.server.clearRoute(id).also { _routes.update { m -> m - id }; changed() }
     suspend fun places(q: String): List<Place> = app.server.places(q, app.location.fix())
@@ -311,6 +312,16 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
                 parts += if (m >= 60) "about ${m / 60} h${if (m % 60 >= 1) " ${m % 60} min" else ""}" else "about $m min"
             }
             return parts.joinToString(", ")
+        }
+
+        /** "Avoids highways and tolls", or "" */
+        fun avoidText(r: GroupRoute): String {
+            val words = mapOf("highways" to "highways", "tolls" to "tolls", "ferries" to "ferries")
+            val a = r.avoid.mapNotNull { words[it] }
+            if (a.isEmpty()) return ""
+            if (r.avoid_ignored == true) return "Couldn't avoid ${a.joinToString(" and ")} (the main route service was down)"
+            return "Avoids " + (if (a.size > 1) a.dropLast(1).joinToString(", ") + " and " + a.last() else a[0]) +
+                (if ("highways" in r.avoid && r.has_highway == true) " where it can" else "")
         }
 
         /** Metres and compass bearing (degrees) from one point to another. */

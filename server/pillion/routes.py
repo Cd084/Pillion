@@ -2,10 +2,12 @@
 stops and an end, or a GPX file) and everyone in the group gets it, to open
 in their own maps app.
 
-The roads between the stops come from an OSRM router (the same one used for
-arrival times, set on the admin page; the public demo by default). Place
-search uses OpenStreetMap's Nominatim. Both are asked from this server, so the
-phones only talk to it.
+The roads between the stops come from a Valhalla router (FOSSGIS's public one
+by default, set on the admin page), which knows motorcycles, scooters, bikes
+and trucks and can avoid highways, tolls and ferries. If it doesn't answer, the
+OSRM router used for arrival times is asked instead (cars only, no avoiding).
+Place search uses OpenStreetMap's Nominatim. All are asked from this server, so
+the phones only talk to it.
 
 The route line is kept with the group (simplified to at most a couple of
 thousand points) so phones can draw it and the server can tell who's ahead,
@@ -30,6 +32,11 @@ SIMPLIFY_M = 12          # line detail: points within this many metres of a stra
 MAX_GPX = 5_000_000      # bytes
 OFF_ROUTE_M = 500        # farther than this from the line is "off the route"
 UA = {"User-Agent": "Pillion (self-hosted messaging assistant)"}
+VALHALLA = "https://valhalla1.openstreetmap.de"
+AVOIDS = ("highways", "tolls", "ferries")
+# The route owner's vehicle type (About you) -> Valhalla's travel mode.
+COSTING = {"motorcycle": "motorcycle", "scooter": "motor_scooter", "bicycle": "bicycle",
+           "truck": "truck", "bus": "bus"}
 
 
 class RouteError(Exception):
@@ -60,6 +67,10 @@ def clean_stops(items: Any) -> list[dict]:
     if len(out) > MAX_STOPS:
         raise RouteError(f"a route can have at most {MAX_STOPS} stops")
     return out
+
+
+def clean_avoid(v: Any) -> list[str]:
+    return [a for a in AVOIDS if isinstance(v, list) and a in v]
 
 
 # ---------------------------------------------------------------- geometry
@@ -140,10 +151,100 @@ def project(line: list, cum: list[float], p: tuple) -> tuple[float, float]:
 
 # ---------------------------------------------------------------- routing
 
-async def plan(cfg: dict, stops: list[dict]) -> dict:
-    """The roads between the stops, from OSRM: {line, distance_m, duration_s}."""
+async def plan(cfg: dict, stops: list[dict], avoid: list[str] | tuple = (), vehicle: str = "") -> dict:
+    """The roads between the stops: {line, distance_m, duration_s, has_highway,
+    has_toll, has_ferry, router}. Valhalla first; OSRM if it doesn't answer."""
     if len(stops) < 2:
         raise RouteError("a route needs at least a start and an end")
+    avoid = clean_avoid(list(avoid))
+    costing = COSTING.get(vehicle or "", "auto")
+    try:
+        return await _valhalla(cfg, stops, avoid, costing)
+    except _NoPath:
+        if costing != "auto":   # e.g. a scooter can't reach a stop on a motorway
+            try:
+                return await _valhalla(cfg, stops, avoid, "auto")
+            except _NoPath:
+                pass
+        raise RouteError("no roads found between those stops")
+    except _Down as e:
+        log.warning("Valhalla failed (%s), asking OSRM", e)
+    way = await _osrm(cfg, stops)
+    way["avoid_ignored"] = bool(avoid)
+    return way
+
+
+class _NoPath(Exception):
+    pass
+
+
+class _Down(Exception):
+    pass
+
+
+def _decode6(enc: str) -> list[tuple]:
+    """Valhalla's encoded polyline (6 decimals) -> [(lat, lon)]."""
+    out, i, lat, lon = [], 0, 0, 0
+    while i < len(enc):
+        vals = []
+        for _ in range(2):
+            shift = res = 0
+            while True:
+                b = ord(enc[i]) - 63
+                i += 1
+                res |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            vals.append(~(res >> 1) if res & 1 else res >> 1)
+        lat += vals[0]
+        lon += vals[1]
+        out.append((round(lat / 1e6, 6), round(lon / 1e6, 6)))
+    return out
+
+
+async def _valhalla(cfg: dict, stops: list[dict], avoid: list[str], costing: str) -> dict:
+    base = (cfg.get("eta") or {}).get("valhalla_url") or VALHALLA
+    opts: dict[str, Any] = {}
+    if "highways" in avoid:
+        opts["use_highways"] = 0.0
+    if "tolls" in avoid:
+        opts["use_tolls"] = 0.0
+    if "ferries" in avoid:
+        opts["use_ferry"] = 0.0
+    body = {"locations": [{"lat": s["lat"], "lon": s["lon"]} for s in stops], "costing": costing,
+            "costing_options": {costing: opts}, "units": "kilometers", "directions_type": "none"}
+    try:
+        async with httpx.AsyncClient(timeout=25, headers=UA) as c:
+            r = await c.post(f"{base.rstrip('/')}/route", json=body)
+            data = r.json()
+    except Exception as e:
+        raise _Down(repr(e))
+    if r.status_code != 200 or "trip" not in data:
+        code = data.get("error_code") if isinstance(data, dict) else None
+        if code == 154:
+            raise RouteError("that route is too long for the route service (1,500 km at most)")
+        if code in (170, 171, 442, 443):
+            raise _NoPath()
+        if r.status_code == 400 and code:
+            raise RouteError(f"the route service said: {data.get('error') or code}")
+        raise _Down(f"{r.status_code} {str(data)[:200]}")
+    trip = data["trip"]
+    line: list[tuple] = []
+    ferry_legs = [i for i, leg in enumerate(trip.get("legs") or []) if (leg.get("summary") or {}).get("has_ferry")]
+    for leg in trip.get("legs") or []:
+        pts = _decode6(leg.get("shape") or "")
+        line += pts[1:] if line else pts
+    if len(line) < 2:
+        raise _Down("no shape")
+    sm = trip.get("summary") or {}
+    return {"line": simplify(line), "distance_m": round(float(sm.get("length") or 0) * 1000),
+            "duration_s": round(float(sm.get("time") or 0)), "has_highway": bool(sm.get("has_highway")),
+            "has_toll": bool(sm.get("has_toll")), "has_ferry": bool(sm.get("has_ferry")), "router": "valhalla",
+            "ferry_legs": ferry_legs}
+
+
+async def _osrm(cfg: dict, stops: list[dict]) -> dict:
     base = (cfg.get("eta") or {}).get("osrm_url") or "https://router.project-osrm.org"
     coords = ";".join(f"{s['lon']},{s['lat']}" for s in stops)
     url = f"{base.rstrip('/')}/route/v1/driving/{coords}"
@@ -159,7 +260,8 @@ async def plan(cfg: dict, stops: list[dict]) -> dict:
                          else f"the route service said: {data.get('message') or data.get('code') or 'error'}")
     rt = data["routes"][0]
     line = [(round(lat, 6), round(lon, 6)) for lon, lat in rt["geometry"]["coordinates"]]
-    return {"line": simplify(line), "distance_m": round(rt["distance"]), "duration_s": round(rt["duration"])}
+    return {"line": simplify(line), "distance_m": round(rt["distance"]), "duration_s": round(rt["duration"]),
+            "router": "osrm"}
 
 
 def from_track(points: list[tuple]) -> dict:
@@ -247,36 +349,40 @@ def to_gpx(name: str, stops: list[dict], line: list) -> str:
 
 _search_lock = asyncio.Lock()
 _last_search = 0.0
-_search_cache: dict[str, tuple[float, list]] = {}
+_search_cache: dict[str, tuple[float, Any]] = {}
 
 
-async def search(q: str, near: tuple | None = None) -> list[dict]:
-    """Places matching q (Nominatim): [{name, detail, lat, lon}], nearest first
-    when [near] is given. At most one request a second (Nominatim's rule)."""
+async def _nominatim(path: str, params: dict) -> Any:
+    """One Nominatim request, at most one a second (its rule), cached an hour."""
     global _last_search
-    q = " ".join((q or "").split())[:120]
-    if len(q) < 3:
-        return []
-    hit = _search_cache.get(q.lower())
+    key = path + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+    hit = _search_cache.get(key)
     if hit and hit[0] > time.time() - 3600:
-        res = hit[1]
-    else:
-        async with _search_lock:
-            wait = 1.05 - (time.time() - _last_search)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            _last_search = time.time()
-            try:
-                async with httpx.AsyncClient(timeout=8, headers=UA) as c:
-                    r = await c.get("https://nominatim.openstreetmap.org/search",
-                                    params={"q": q, "format": "jsonv2", "limit": 8, "addressdetails": 0})
-                    res = r.json() if r.status_code == 200 else []
-            except Exception as e:
-                log.warning("place search failed: %r", e)
-                raise RouteError("place search didn't answer, try again in a moment")
-        _search_cache[q.lower()] = (time.time(), res)
-        if len(_search_cache) > 500:
-            _search_cache.clear()
+        return hit[1]
+    async with _search_lock:
+        wait = 1.05 - (time.time() - _last_search)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_search = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=15, headers=UA) as c:
+                try:
+                    r = await c.get(f"https://nominatim.openstreetmap.org/{path}", params={**params, "format": "jsonv2"})
+                except httpx.TimeoutException:   # it's sometimes slow; once more
+                    await asyncio.sleep(1.05)
+                    r = await c.get(f"https://nominatim.openstreetmap.org/{path}", params={**params, "format": "jsonv2"})
+                res = r.json() if r.status_code == 200 else []
+                _last_search = time.time()
+        except Exception as e:
+            log.warning("place search failed: %r", e)
+            raise RouteError("place search didn't answer, try again in a moment")
+    _search_cache[key] = (time.time(), res)
+    if len(_search_cache) > 500:
+        _search_cache.clear()
+    return res
+
+
+def _places(res: Any) -> list[dict]:
     out = []
     for p in res if isinstance(res, list) else []:
         try:
@@ -287,6 +393,53 @@ async def search(q: str, near: tuple | None = None) -> list[dict]:
         name = str(p.get("name") or "") or full.split(",")[0]
         detail = ", ".join(x.strip() for x in full.split(",")[1:4] if x.strip())
         out.append({"name": name[:80], "detail": detail[:120], "lat": round(lat, 6), "lon": round(lon, 6)})
+    return out
+
+
+def _box(near: tuple, km: float) -> str:
+    dlat = km / 111.0
+    dlon = km / (111.0 * max(0.1, math.cos(math.radians(near[0]))))
+    return f"{near[1] - dlon},{near[0] + dlat},{near[1] + dlon},{near[0] - dlat}"
+
+
+async def search(q: str, near: tuple | None = None) -> list[dict]:
+    """Places matching q (Nominatim): [{name, detail, lat, lon}], nearest first
+    when [near] is given."""
+    q = " ".join((q or "").split())[:120]
+    if len(q) < 3:
+        return []
+    out = _places(await _nominatim("search", {"q": q, "limit": 8, "addressdetails": 0}))
     if near:
         out.sort(key=lambda s: metres(near, (s["lat"], s["lon"])))
     return out[:6]
+
+
+async def nearby(what: str, near: tuple, km: float = 8) -> dict | None:
+    """The closest place of a kind (e.g. "[amenity=cafe]") within km of near."""
+    found = _places(await _nominatim("search", {"q": what, "limit": 10, "viewbox": _box(near, km), "bounded": 1}))
+    found = [f for f in found if metres(near, (f["lat"], f["lon"])) <= km * 1000]
+    return min(found, key=lambda f: metres(near, (f["lat"], f["lon"])), default=None)
+
+
+async def in_box(what: str, box: tuple, limit: int = 40) -> list[dict]:
+    """Places of a kind (e.g. "[place=village]") inside box = (south, west,
+    north, east): [{name, kind, lat, lon}]."""
+    s_, w, n, e = box
+    res = await _nominatim("search", {"q": what, "limit": limit, "viewbox": f"{w:.4f},{n:.4f},{e:.4f},{s_:.4f}",
+                                      "bounded": 1})
+    out = []
+    for p in res if isinstance(res, list) else []:
+        try:
+            out.append({"name": str(p.get("name") or "")[:60], "kind": str(p.get("type") or ""),
+                        "lat": round(float(p["lat"]), 6), "lon": round(float(p["lon"]), 6)})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return [o for o in out if o["name"]]
+
+
+async def town(p: tuple) -> str:
+    """"Ottawa, Ontario, Canada" for a point, or ""."""
+    res = await _nominatim("reverse", {"lat": round(p[0], 3), "lon": round(p[1], 3), "zoom": 10})
+    full = str(res.get("display_name") or "") if isinstance(res, dict) else ""
+    parts = [x.strip() for x in full.split(",") if x.strip()]
+    return ", ".join(parts[:1] + parts[-2:]) if len(parts) > 2 else full

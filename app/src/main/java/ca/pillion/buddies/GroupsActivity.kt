@@ -28,6 +28,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.pillion.App
 import ca.pillion.data.BuddyGroup
+import ca.pillion.data.GroupRoute
 import ca.pillion.data.QuickDraft
 import ca.pillion.data.Place
 import ca.pillion.data.RouteStop
@@ -310,6 +312,7 @@ class GroupsActivity : ComponentActivity() {
                 Text(r.name ?: "Shared route", style = MaterialTheme.typography.titleMedium)
                 Text(Buddies.routeText(r) + (if (r.from_gpx == true) " · from a GPX file" else "") + (r.by?.let { " · set by $it" } ?: ""),
                     color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                Buddies.avoidText(r).takeIf { it.isNotEmpty() }?.let { Text(it, color = Color.Gray, style = MaterialTheme.typography.bodySmall) }
                 val next = maps[g.id]?.me?.next_stop
                 Text(r.stops.mapIndexed { i, s -> "${i + 1}. ${s.name}" }.joinToString("\n"), maxLines = 6,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -338,7 +341,8 @@ class GroupsActivity : ComponentActivity() {
                 val fix = app.location.fix()
                 BuddyMap(r.stopDots() + listOfNotNull(fix?.let { MapDot(it.lat, it.lon, "You", me = true) }),
                     Modifier.weight(1f).fillMaxWidth(), line = r.line)
-                Text("Map © OpenStreetMap contributors, OpenFreeMap · roads by OSRM", Modifier.padding(16.dp, 4.dp),
+                Text("Map © OpenStreetMap contributors, OpenFreeMap · roads by " + if (r.router == "osrm") "OSRM" else "Valhalla (FOSSGIS)",
+                    Modifier.padding(16.dp, 4.dp),
                     color = Color.Gray, fontSize = 11.sp)
             }
         }
@@ -357,9 +361,18 @@ class GroupsActivity : ComponentActivity() {
         var searchError by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
         val fix = remember { app.location.fix() }
-        // Unchanged stops: show the saved roads; changed: straight lines between stops.
+        val avoid = remember(g.id) { mutableStateListOf<String>().apply { addAll((routes[g.id] ?: g.route)?.avoid.orEmpty()) } }
+        var ask by remember { mutableStateOf("") }
+        var asking by remember { mutableStateOf(false) }
+        var made by remember { mutableStateOf<GroupRoute?>(null) }   // the AI's last route
+        var askError by remember { mutableStateOf("") }
+        // Unchanged stops: show the roads already found; changed: straight lines between stops.
         val saved = routes[g.id]
-        val line = if (saved != null && saved.stops == stops.toList()) saved.line else stops.map { listOf(it.lat, it.lon) }
+        val line = when {
+            made != null && made!!.stops == stops.toList() -> made!!.line
+            saved != null && saved.stops == stops.toList() -> saved.line
+            else -> stops.map { listOf(it.lat, it.lon) }
+        }
         Column(Modifier.safeDrawingPadding().fillMaxSize()) {
             Column(Modifier.weight(1f).padding(16.dp, 8.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -369,6 +382,40 @@ class GroupsActivity : ComponentActivity() {
                 }
                 if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B))
                 OutlinedTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth(), label = { Text("Route name (optional)") }, singleLine = true)
+                OutlinedTextField(ask, { ask = it.take(400) }, Modifier.fillMaxWidth(), minLines = 2,
+                    label = { Text("Describe a trip for the AI") },
+                    placeholder = { Text("e.g. a twisty half-day loop with a coffee stop, no highways") })
+                Button({
+                    asking = true; askError = ""
+                    val start = stops.firstOrNull() ?: app.location.fix()?.let { RouteStop("Where I am", it.lat, it.lon) }
+                    scope.launch {
+                        try {
+                            val r = app.buddies.aiRoute(g.id, ask.trim(), start)
+                            val before = made?.name
+                            made = r
+                            stops.clear(); stops.addAll(r.stops)
+                            avoid.clear(); avoid.addAll(r.avoid)
+                            if (name.isBlank() || name == before) name = r.name.orEmpty()
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            askError = e.message ?: "The AI couldn't make a route"
+                        } finally { asking = false }
+                    }
+                }, enabled = ask.trim().length >= 4 && !asking && !busy) {
+                    Text(if (asking) "Making a route… (up to a minute)" else "Make a route")
+                }
+                Text(if (stops.isEmpty()) "Starts where you are (or at home if there's no position yet)."
+                     else "Starts at stop 1, ${stops.first().name}. The AI's route replaces the stops below.",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                if (askError.isNotEmpty()) Text(askError, color = Color(0xFFFF6B6B))
+                made?.takeIf { it.stops == stops.toList() }?.let { r ->
+                    Text(Buddies.routeText(r), style = MaterialTheme.typography.titleSmall)
+                    r.summary?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                    if (r.missing.isNotEmpty()) Text("Couldn't find: ${r.missing.joinToString(", ")}",
+                        color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                    Text("Check the stops, change anything you like, then save it.",
+                        color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(q, { q = it }, Modifier.weight(1f), label = { Text("Find a place") }, singleLine = true)
                     Button({
@@ -405,8 +452,13 @@ class GroupsActivity : ComponentActivity() {
                         TextButton({ stops.removeAt(i) }) { Text("✕") }
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf("highways" to "No highways", "tolls" to "No tolls", "ferries" to "No ferries").forEach { (k, label) ->
+                        FilterChip(k in avoid, { if (k in avoid) avoid.remove(k) else avoid.add(k) }, { Text(label) })
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({ act { app.buddies.setRoute(g.id, name.trim(), stops.toList()); page = Page.Route(g.id) } },
+                    Button({ act { app.buddies.setRoute(g.id, name.trim(), stops.toList(), avoid.toList()); page = Page.Route(g.id) } },
                         enabled = stops.size >= 2 && !busy) { Text(if (busy) "Finding the roads…" else "Save route") }
                     OutlinedButton({ page = if (g.route != null) Page.Route(g.id) else Page.List }) { Text("Cancel") }
                 }
@@ -414,7 +466,8 @@ class GroupsActivity : ComponentActivity() {
             BuddyMap(stops.mapIndexed { i, s -> MapDot(s.lat, s.lon, "${i + 1} ${s.name}", stop = true) } +
                 listOfNotNull(fix?.let { MapDot(it.lat, it.lon, "You", me = true) }),
                 Modifier.fillMaxWidth().height(280.dp), line = line,
-                onLongPress = { lat, lon -> stops.add(RouteStop("Stop ${stops.size + 1}", lat, lon)) })
+                onLongPress = { lat, lon -> stops.add(RouteStop("Stop ${stops.size + 1}", lat, lon)) },
+                fitKey = made)
             Text("Map © OpenStreetMap contributors, OpenFreeMap · places by Nominatim", Modifier.padding(16.dp, 4.dp),
                 color = Color.Gray, fontSize = 11.sp)
         }

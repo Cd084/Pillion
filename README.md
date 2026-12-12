@@ -142,7 +142,15 @@ The screenshots show made-up people.
 - **Shared routes**: whoever started a group can give it one route: stops
   planned in the app (search a place, add where you are, or long-press the
   map) or on the settings page, where a GPX file can be loaded too. The roads
-  between the stops come from an OSRM router (the public one by default).
+  between the stops come from a Valhalla router (FOSSGIS's public one by
+  default, OSRM if it's down), set for your vehicle type, with **No highways**,
+  **No tolls** and **No ferries** choices.
+- **AI routes**: or describe the trip ("a twisty half-day loop with a coffee
+  stop", "back roads to Kingston via Perth, lunch on the way") and your AI
+  picks towns from a list of real ones in the area (from OpenStreetMap), with
+  real cafés, fuel and restaurants near the right point. The server checks the
+  time against what you asked and trims or asks again, and you check and change
+  the stops before saving. Takes about 20 to 40 seconds.
   Everyone in the group sees it on the group map and opens it in their own maps
   app: **Google Maps from here** (the stops still to go), or **Other maps app**
   (a GPX file for OsmAnd, Organic Maps and others). Buddies then show as "3 km
@@ -343,10 +351,15 @@ The app's privacy policy is in [PRIVACY.md](PRIVACY.md).
   takes them off the map straight away.
 - The map's tiles come from OpenFreeMap (OpenStreetMap data), with no key or
   account. They don't carry buddies' positions: those are drawn on the phone.
-- Shared routes: your server asks the OSRM router (set on the admin page;
-  router.project-osrm.org by default) for the roads between a route's stops,
-  and OpenStreetMap's Nominatim when you search for a place. They get the
-  stops' coordinates or the search words, from your server, not your phone.
+- Shared routes: your server asks the Valhalla router (set on the admin page;
+  FOSSGIS's valhalla1.openstreetmap.de by default, or the OSRM router if it's
+  down) for the roads between a route's stops, and OpenStreetMap's Nominatim
+  when you search for a place. They get the stops' coordinates or the search
+  words, from your server, not your phone.
+- AI routes: your words go to your AI with the start's town and rough position,
+  and a list of nearby towns. The start (where you are, your first stop, or
+  home) goes to Nominatim to look up the town and nearby places, and is the
+  route's first stop for the router.
 - The maps route sent with a message is only time, distance and ETA; the maps
   app doesn't share the destination.
 - Event, home and contact addresses are turned into map points with
@@ -455,7 +468,7 @@ The app's version is shown at the top of its main screen.
 - Test Waze's navigation notification (Google Maps is tested).
 - Per-user usage limits for the system AI.
 
-Bigger ideas for later (voice answers, AI-generated routes) are in
+Bigger ideas for later (voice answers, a car map) are in
 [docs/IDEAS.md](docs/IDEAS.md).
 
 ## Licence

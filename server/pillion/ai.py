@@ -502,6 +502,32 @@ async def write_style(cfg: dict, prof: dict, who: str, items: list[dict]) -> str
     raise AIError("no AI could write style notes")
 
 
+async def ask_json(cfg: dict, prof: dict, system: str, user: str, schema: dict, timeout: float = 90.0) -> dict:
+    """Any other JSON task (e.g. planning a trip) through the user's primary
+    AI, then the fallback. Returns the parsed object."""
+    ai, allow_lan = connections(cfg, prof)
+    providers = {p["id"]: p for p in ai.get("providers", [])}
+    order = [i for i in dict.fromkeys([ai.get("primary"), ai.get("fallback")]) if i and i in providers]
+    if not order:
+        raise AIError("no AI connection set up yet")
+    errors = []
+    for pid in order:
+        p = providers[pid]
+        try:
+            raw = (await CALLERS[p["type"]](p, system, user, max(timeout, float(ai.get("timeout_s") or 15)),
+                                            allow_lan, schema)).strip()
+            if raw.startswith("```"):
+                raw = raw.strip("`")
+            data = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+            if isinstance(data, dict):
+                return data
+            raise AIError("not a JSON object")
+        except Exception as e:
+            log.warning("JSON task via %s failed: %r", pid, e)
+            errors.append(f"{p.get('name') or pid}: {type(e).__name__}: {e}")
+    raise AIError("; ".join(errors))
+
+
 async def warm(cfg: dict, prof: dict) -> None:
     """Load the Ollama model(s) this user's replies will use."""
     try:

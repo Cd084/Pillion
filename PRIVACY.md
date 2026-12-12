@@ -1,6 +1,6 @@
 # Pillion privacy policy
 
-Effective 10 December 2026 (group map and shared routes added the same day). Applies to the Pillion Android app (package
+Effective 12 December 2026 (AI routes and a new route service added). Applies to the Pillion Android app (package
 `ca.pillion`), from Google Play or from GitHub, published by cd084.
 
 ## The short version
@@ -54,11 +54,18 @@ Auto connected, or road mode on):
 - Shared group routes: the stops of a route the group's creator plans are
   kept with the group until it ends or the route is removed, and every member
   sees them. To work out the roads, your server sends the stops' coordinates to
-  an OSRM routing service (router.project-osrm.org unless your server's admin
-  chose another). Place searches for stops go from your server to
-  OpenStreetMap's Nominatim. Your own position isn't sent to either; on the
-  phone, "Google Maps from here" and "Other maps app" hand the route to the
-  maps app you pick.
+  a Valhalla routing service (FOSSGIS's valhalla1.openstreetmap.de unless your
+  server's admin chose another), or to an OSRM service
+  (router.project-osrm.org) if that one doesn't answer. Place searches for stops
+  go from your server to OpenStreetMap's Nominatim. On the phone, "Google Maps
+  from here" and "Other maps app" hand the route to the maps app you pick.
+- AI routes: when you describe a trip, your words, the start's town and its
+  rough position go to the AI model your server uses (the same one that
+  suggests replies). The start is where you are if you haven't added a stop
+  yet, otherwise your first stop, or your home. Your server sends it to
+  Nominatim to look up the town and nearby towns, cafés and so on, and to the
+  routing service as the route's first stop. Nothing is saved until you save
+  the route.
 - A buddy group quick message marked "with position" sends your position to
   that group only. Sent quick messages and their positions are deleted after a
   day.
