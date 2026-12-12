@@ -93,7 +93,9 @@ The screenshots show made-up people.
 - **Two screens, same questions:** Android Auto (Messages, Home, Apps and
   Group tabs), or the phone's own road screen for when there's no Android
   Auto. The road screen pops up over other apps and the lock screen when a
-  message arrives, and works in portrait and landscape.
+  message arrives, and works in portrait and landscape. In the Google Play
+  build, a new message also pops up on the car screen, like Google Messages
+  does; tap it to open Pillion.
 - **Suggests replies** using the chat history and what it knows about the trip:
   - whether you're moving and which way you're heading
   - your time by road to home or to an appointment
@@ -411,6 +413,21 @@ its app list.
    media app, and why the real Android Auto screens come only from Google Play.
    Don't install a Play-build bundle by hand; install it from Play.
 
+### No sound in the car
+
+Pillion pauses your music or audiobook and speaks like a navigation voice. If
+the car stays silent while the screen still reacts:
+
+1. Update to 0.13.1 or later, which fixed silent speech over Android Auto.
+2. Only if it's still silent: on Pillion's main screen, scroll to the **Voice**
+   card and, under **Car audio** (below **Test voice**), pick **Like music (try
+   this if the car stays silent)**. The default, **Like a navigation voice**,
+   works in most cars.
+3. Still silent? With the phone on USB, `adb logcat -s Pillion.Audio` shows
+   whether the car granted audio focus each time Pillion tried to speak.
+
+The app's version is shown at the top of its main screen.
+
 ## Building
 
 - **App:** two builds of the same app, signed with the same key, so either
@@ -438,7 +455,7 @@ its app list.
 - Test Waze's navigation notification (Google Maps is tested).
 - Per-user usage limits for the system AI.
 
-Bigger ideas for later (voice answers, shared routes for groups) are in
+Bigger ideas for later (voice answers, AI-generated routes) are in
 [docs/IDEAS.md](docs/IDEAS.md).
 
 ## Licence
