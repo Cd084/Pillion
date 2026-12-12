@@ -144,18 +144,23 @@ The screenshots show made-up people.
   map) or on the settings page, where a GPX file can be loaded too. The roads
   between the stops come from a Valhalla router (FOSSGIS's public one by
   default, OSRM if it's down), set for your vehicle type, with **No highways**,
-  **No tolls** and **No ferries** choices.
-- **AI routes**: or describe the trip ("a twisty half-day loop with a coffee
-  stop", "back roads to Kingston via Perth, lunch on the way") and your AI
-  picks towns from a list of real ones in the area (from OpenStreetMap), with
-  real cafés, fuel and restaurants near the right point. The server checks the
-  time against what you asked and trims or asks again, and you check and change
-  the stops before saving. Takes about 20 to 40 seconds.
+  **No tolls** and **No ferries** choices. If the router can't avoid one, the
+  route page says so.
   Everyone in the group sees it on the group map and opens it in their own maps
   app: **Google Maps from here** (the stops still to go), or **Other maps app**
   (a GPX file for OsmAnd, Organic Maps and others). Buddies then show as "3 km
   ahead on the route" or "off the route", and the car's Group tab gets a
   **Next stop** tile that hands the next stop to the car's navigation app.
+- **AI routes**: instead of placing stops yourself, type the trip into
+  **Describe a trip for the AI** on the Plan route page (or the settings page)
+  and tap **Make a route**: "a twisty half-day loop with a coffee stop", "back
+  roads to Kingston via Perth, lunch on the way". Your AI picks towns from a
+  list of real ones in the area (from OpenStreetMap), with real cafés, fuel and
+  restaurants near the right point, and ticks **No highways** if you asked for
+  back roads. The server checks the time against what you asked and trims or
+  asks again. It starts from your first stop, or where you are, or home. You
+  check and change the stops before saving, and the summary lists any place it
+  couldn't find. Takes about 20 to 40 seconds.
 - **Home Assistant buttons**: garage door, lights, scripts, scenes. Each tap
   does the sensible thing, such as opening the garage if it's closed. A button
   can be set to ask YES/NO first.
