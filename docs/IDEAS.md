@@ -27,18 +27,12 @@ behind"), because Android Auto only lets navigation and points-of-interest
 - Try adding the POI category, whose map template (drawn by Android Auto) can
   show buddies as places. Google's car-app review has to accept it, and may not.
 
-## Shared routes for group trips
+## AI-generated routes
 
-One person plans the route and everyone in the group gets the same one. Made
-for convoys of several vehicles.
-
-- Use an open-source routing and map service rather than Google, for example
-  OpenStreetMap maps with a router such as OSRM, GraphHopper or Valhalla.
-  These can be self-hosted.
-- Plan on the settings page (start, stops, end), or import a GPX file.
-- Open it in Google Maps, Waze or OsmAnd on each phone. Google Maps links allow
-  only about 9 stops, so long routes may need splitting.
-- Combined with buddy positions: who's ahead, who's behind, who's off the route.
+Ask for a trip in plain words ("a twisty half-day loop from home with a
+coffee stop", "scenic way to the cabin, avoid highways") and the AI suggests a
+route with stops. It then goes through the same router as a hand-planned
+shared route (0.14.0), so you can tweak it before saving.
 
 ## More
 
@@ -58,3 +52,8 @@ More ideas still to come.
   to members who show theirs; each person sets a distance limit. OpenStreetMap
   map on the phone (MapLibre, OpenFreeMap tiles, no key); a "Where everyone is"
   list in the car.
+- Shared routes (0.14.0): the group's creator plans one route (app or web:
+  place search, where you are, long-press on the map, or a GPX file on the
+  web); OSRM finds the roads. Members open it in Google Maps (the stops still to
+  go, 9 at a time) or any GPX app; the group map shows the line, "ahead / behind
+  on the route" and "off the route"; the car gets a Next stop tile.

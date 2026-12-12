@@ -109,7 +109,12 @@ class MainActivity : ComponentActivity() {
             Modifier.safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Pillion", style = MaterialTheme.typography.headlineMedium)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("Pillion", style = MaterialTheme.typography.headlineMedium)
+                Text("  version ${BuildConfig.VERSION_NAME}${if (BuildConfig.FLAVOR == "github") " (GitHub)" else ""}",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = 4.dp))
+            }
             Text(if (car) "Android Auto connected" else "Android Auto not connected",
                 color = if (car) MaterialTheme.colorScheme.primary else Color.Gray)
 

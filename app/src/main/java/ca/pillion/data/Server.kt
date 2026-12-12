@@ -118,17 +118,52 @@ data class BuddyGroup(val id: String, val name: String, val members: List<Buddy>
                       /** The user shows where they are on this group's map while on the road. */
                       val share: Boolean = false,
                       /** Only show buddies within this many km on the map (0: any distance). */
-                      val map_km: Int = 0)
+                      val map_km: Int = 0,
+                      /** The group's shared route (without its line), if it has one. */
+                      val route: GroupRoute? = null)
+
+/** A stop on a shared route. */
+@Serializable
+data class RouteStop(val name: String, val lat: Double, val lon: Double)
+
+/** A group's shared route. [line] ([[lat, lon], ...]) only comes with [Server.groupRoute]. */
+@Serializable
+data class GroupRoute(val name: String? = null, val stops: List<RouteStop> = emptyList(),
+                      val distance_m: Double? = null, val duration_s: Double? = null,
+                      val updated: Long = 0, val by: String? = null, val from_gpx: Boolean? = null,
+                      val line: List<List<Double>> = emptyList())
+
+/** The next stop ahead on the group's route, [metres] along the route from here. */
+@Serializable
+data class NextStop(val name: String, val lat: Double, val lon: Double, val metres: Double)
+
+/** A place found by name (for route stops). */
+@Serializable
+data class Place(val name: String, val detail: String = "", val lat: Double, val lon: Double)
+
+@Serializable
+private data class RouteReply(val route: GroupRoute? = null)
+
+@Serializable
+private data class PlacesReply(val places: List<Place> = emptyList())
+
+@Serializable
+private data class RouteEdit(val name: String, val stops: List<RouteStop>)
 
 /** Where a buddy was on the road, [age] seconds ago. [heading]: degrees, when moving. */
 @Serializable
 data class BuddySpot(val id: String, val name: String, val lat: Double, val lon: Double, val speed: Double = 0.0,
-                     val heading: Double? = null, val age: Int = 0)
+                     val heading: Double? = null, val age: Int = 0,
+                     /** With a group route: how far along it (m), how far from it (m), and the next stop (own spot only). */
+                     val along_m: Double? = null, val off_m: Double? = null, val off_route: Boolean = false,
+                     val next_stop: NextStop? = null)
 
 /** A group's map: the buddies on the road who show theirs (only if the user shows theirs too). */
 @Serializable
 data class GroupMap(val sharing: Boolean = false, val map_km: Int = 0, val me: BuddySpot? = null,
-                    val buddies: List<BuddySpot> = emptyList(), val others_sharing: Int = 0)
+                    val buddies: List<BuddySpot> = emptyList(), val others_sharing: Int = 0,
+                    /** When the group's route last changed (null: no route). */
+                    val route_updated: Long? = null)
 
 @Serializable
 private data class GroupMine(val share: Boolean? = null, val map_km: Int? = null)
@@ -314,6 +349,25 @@ class Server(private val settings: Settings) {
     suspend fun setMine(id: String, share: Boolean? = null, mapKm: Int? = null): BuddyGroup =
         json.decodeFromString(BuddyGroup.serializer(), call("PUT", "/api/groups/$id/me",
             json.encodeToString(GroupMine.serializer(), GroupMine(share, mapKm))))
+
+    /** A group's shared route with its line, or null. */
+    suspend fun groupRoute(id: String): GroupRoute? =
+        json.decodeFromString(RouteReply.serializer(), call("GET", "/api/groups/$id/route")).route
+
+    /** The group's owner sets its route: the server works out the roads between the stops. */
+    suspend fun setRoute(id: String, name: String, stops: List<RouteStop>): BuddyGroup =
+        json.decodeFromString(BuddyGroup.serializer(), call("PUT", "/api/groups/$id/route",
+            json.encodeToString(RouteEdit.serializer(), RouteEdit(name, stops))))
+
+    suspend fun clearRoute(id: String): BuddyGroup =
+        json.decodeFromString(BuddyGroup.serializer(), call("DELETE", "/api/groups/$id/route"))
+
+    /** Places called [q], nearest to [near] first. */
+    suspend fun places(q: String, near: Fix?): List<Place> {
+        val at = near?.let { "&lat=${it.lat}&lon=${it.lon}" } ?: ""
+        return json.decodeFromString(PlacesReply.serializer(),
+            call("GET", "/api/places?q=${java.net.URLEncoder.encode(q, "UTF-8")}$at")).places
+    }
 
     /** Quick messages from buddies after [after]; waits up to [wait] s for one. */
     suspend fun groupInbox(after: Long, wait: Int): BuddyInbox =

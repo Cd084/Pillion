@@ -1,6 +1,6 @@
 # Pillion privacy policy
 
-Effective 10 December 2026 (group map added the same day). Applies to the Pillion Android app (package
+Effective 10 December 2026 (group map and shared routes added the same day). Applies to the Pillion Android app (package
 `ca.pillion`), from Google Play or from GitHub, published by cd084.
 
 ## The short version
@@ -51,6 +51,14 @@ Auto connected, or road mode on):
   The map itself comes from OpenFreeMap (OpenStreetMap data): the phone fetches
   map tiles for the area on screen, which tells OpenFreeMap that area, but not
   anyone's position.
+- Shared group routes: the stops of a route the group's creator plans are
+  kept with the group until it ends or the route is removed, and every member
+  sees them. To work out the roads, your server sends the stops' coordinates to
+  an OSRM routing service (router.project-osrm.org unless your server's admin
+  chose another). Place searches for stops go from your server to
+  OpenStreetMap's Nominatim. Your own position isn't sent to either; on the
+  phone, "Google Maps from here" and "Other maps app" hand the route to the
+  maps app you pick.
 - A buddy group quick message marked "with position" sends your position to
   that group only. Sent quick messages and their positions are deleted after a
   day.

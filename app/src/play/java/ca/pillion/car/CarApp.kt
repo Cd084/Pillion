@@ -53,6 +53,8 @@ import kotlinx.coroutines.launch
  *  - **Group**: buddy groups' quick messages (tap, then YES; S.O.S. asks twice),
  *    and "Where everyone is" for groups the user shows themselves on: a list
  *    ("Sam, 2.4 km behind"). Only POI and navigation apps may draw maps in the car.
+ *    A group with a shared route gets a "Next stop" tile: it hands that stop to
+ *    the car's navigation app (Google Maps, Waze...).
  *
  * What happens is all in [ca.pillion.ride.Ride], shared with the phone's road
  * screen and the GitHub build's media screens; this only draws it.
@@ -127,6 +129,13 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
             }
             override fun onStop(owner: LifecycleOwner) { jobs.forEach { it.cancel() }; jobs.clear() }
         })
+    }
+
+    /** Hand a stop to the car's navigation app. */
+    private fun navigate(s: ca.pillion.data.RouteStop) {
+        runCatching {
+            carContext.startCarApp(Intent(CarContext.ACTION_NAVIGATE, android.net.Uri.parse("geo:${s.lat},${s.lon}")))
+        }.onFailure { carContext.toast("Couldn't open navigation") }
     }
 
     private val rowLimit: Int get() = runCatching {
@@ -284,11 +293,20 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
             items.addItem(GridItem.Builder().setTitle(if (groups.size > 1) "Where's ${g.name}" else "Where everyone is")
                 .setText(when {
                     nearest == null -> "Nobody on the road"
-                    buddies.size == 1 -> "${nearest.name}, ${Buddies.near(fix, nearest)}"
+                    buddies.size == 1 -> "${nearest.name}, ${Buddies.near(fix, nearest, app.buddies.maps.value[g.id]?.me)}"
                     else -> "${buddies.size} on the road"
                 })
                 .setImage(carContext.tile(R.drawable.ic_group, Look.SLATE), GridItem.IMAGE_TYPE_LARGE)
                 .setOnClickListener { screenManager.push(WhereScreen(carContext, g.id)) }.build())
+        }
+        groups.forEach { g ->
+            val r = g.route ?: return@forEach
+            val next = app.buddies.nextStop(g.id)
+            val target = next?.let { ca.pillion.data.RouteStop(it.name, it.lat, it.lon) } ?: r.stops.firstOrNull() ?: return@forEach
+            items.addItem(GridItem.Builder().setTitle(if (next != null) "Next stop" else "Route start")
+                .setText(target.name + if (groups.size > 1) " · ${g.name}" else "")
+                .setImage(carContext.tile(R.drawable.ic_route, 0xFF5B21B6.toInt()), GridItem.IMAGE_TYPE_LARGE)
+                .setOnClickListener { navigate(target) }.build())
         }
         groups.forEach { g ->
             g.messages.forEach { q ->
@@ -346,6 +364,7 @@ class WhereScreen(ctx: CarContext, private val groupId: String) : Screen(ctx) {
     override fun onGetTemplate(): Template {
         val g = app.buddies.group(groupId)
         val fix = app.location.fix()
+        val mine = app.buddies.maps.value[groupId]?.me
         val buddies = app.buddies.maps.value[groupId]?.buddies.orEmpty()
             .sortedBy { b -> fix?.let { Buddies.distance(it.lat, it.lon, b.lat, b.lon).first } ?: 0.0 }
         val limit = runCatching {
@@ -354,7 +373,7 @@ class WhereScreen(ctx: CarContext, private val groupId: String) : Screen(ctx) {
         val items = ItemList.Builder()
         if (buddies.isEmpty()) items.setNoItemsMessage("Nobody who shows where they are is on the road right now.")
         buddies.take(limit).forEach { b ->
-            items.addItem(Row.Builder().setTitle(b.name).addText(Buddies.near(fix, b))
+            items.addItem(Row.Builder().setTitle(b.name).addText(Buddies.near(fix, b, mine))
                 .setImage(carContext.tile(R.drawable.ic_group, Look.BLUE)).build())
         }
         return ListTemplate.Builder().setSingleList(items.build())

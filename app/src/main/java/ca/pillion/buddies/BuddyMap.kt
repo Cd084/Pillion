@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,29 +34,40 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 /** OpenStreetMap data, drawn by OpenFreeMap: free, no key or account. */
 private const val STYLE = "https://tiles.openfreemap.org/styles/liberty"
 private const val SOURCE = "buddies"
+private const val ROUTE = "route"
 
-/** One dot on the map: the user ([me]) or a buddy, with its label. */
-data class MapDot(val lat: Double, val lon: Double, val label: String, val me: Boolean = false)
+/** One dot on the map: the user ([me]), a buddy, or a route [stop], with its label. */
+data class MapDot(val lat: Double, val lon: Double, val label: String, val me: Boolean = false, val stop: Boolean = false)
+
+/** A route's stops as map dots: "1 Start name", "2 ...". */
+fun ca.pillion.data.GroupRoute.stopDots() = stops.mapIndexed { i, s -> MapDot(s.lat, s.lon, "${i + 1} ${s.name}", stop = true) }
 
 fun BuddySpot.dot(label: String = name) = MapDot(lat, lon, label)
 
 /**
- * A map with the user (amber) and buddies (blue), each labelled. It fits
- * everyone in view the first time they appear, then leaves the map where the
- * user puts it; "Show everyone" fits them again.
+ * A map with the user (amber), buddies (blue) and route stops (purple), each
+ * labelled, and a group's route [line] ([[lat, lon], ...]). It fits everyone in
+ * view the first time they appear, then leaves the map where the user puts it;
+ * "Show everyone" fits them again. [onLongPress]: a long press on the map (to
+ * add a route stop there).
  */
 @Composable
-fun BuddyMap(dots: List<MapDot>, modifier: Modifier = Modifier) {
+fun BuddyMap(dots: List<MapDot>, modifier: Modifier = Modifier, line: List<List<Double>> = emptyList(),
+             onLongPress: ((Double, Double) -> Unit)? = null) {
+    val press by rememberUpdatedState(onLongPress)
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -71,12 +83,22 @@ fun BuddyMap(dots: List<MapDot>, modifier: Modifier = Modifier) {
                 map = m
                 m.uiSettings.isRotateGesturesEnabled = false
                 m.uiSettings.isTiltGesturesEnabled = false
+                m.addOnMapLongClickListener { ll -> press?.let { it(ll.latitude, ll.longitude); true } ?: false }
                 m.setStyle(Style.Builder().fromUri(STYLE)) { s ->
+                    s.addSource(GeoJsonSource(ROUTE, FeatureCollection.fromFeatures(emptyArray<Feature>())))
+                    s.addLayer(LineLayer("route-line", ROUTE).withProperties(
+                        PropertyFactory.lineColor(0xFF8B5CF6.toInt()),
+                        PropertyFactory.lineWidth(5f),
+                        PropertyFactory.lineOpacity(0.85f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
                     s.addSource(GeoJsonSource(SOURCE, FeatureCollection.fromFeatures(emptyArray<Feature>())))
                     s.addLayer(CircleLayer("buddy-dots", SOURCE).withProperties(
                         PropertyFactory.circleRadius(9f),
                         PropertyFactory.circleColor(Expression.switchCase(
-                            Expression.get("me"), Expression.color(0xFFF5A524.toInt()), Expression.color(0xFF3B82F6.toInt()))),
+                            Expression.get("me"), Expression.color(0xFFF5A524.toInt()),
+                            Expression.get("stop"), Expression.color(0xFF8B5CF6.toInt()),
+                            Expression.color(0xFF3B82F6.toInt()))),
                         PropertyFactory.circleStrokeWidth(2.5f),
                         PropertyFactory.circleStrokeColor(0xFFFFFFFF.toInt())))
                     s.addLayer(SymbolLayer("buddy-names", SOURCE).withProperties(
@@ -115,6 +137,13 @@ fun BuddyMap(dots: List<MapDot>, modifier: Modifier = Modifier) {
     }
 
     // New positions: move the dots; fit everyone in view the first time.
+    LaunchedEffect(line, style) {
+        val s = style ?: return@LaunchedEffect
+        s.getSourceAs<GeoJsonSource>(ROUTE)?.setGeoJson(FeatureCollection.fromFeatures(
+            if (line.size < 2) emptyArray() else arrayOf(Feature.fromGeometry(
+                LineString.fromLngLats(line.map { Point.fromLngLat(it[1], it[0]) })))))
+    }
+
     LaunchedEffect(dots, style, fitAgain) {
         val s = style ?: return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
@@ -122,12 +151,13 @@ fun BuddyMap(dots: List<MapDot>, modifier: Modifier = Modifier) {
             Feature.fromGeometry(Point.fromLngLat(d.lon, d.lat)).apply {
                 addStringProperty("label", d.label)
                 addBooleanProperty("me", d.me)
+                addBooleanProperty("stop", d.stop)
             }
         }))
         if (dots.isEmpty() || (fitted && fitAgain == 0)) return@LaunchedEffect
-        if (dots.size == 1) m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(dots[0].lat, dots[0].lon), 13.0))
-        else m.moveCamera(CameraUpdateFactory.newLatLngBounds(
-            LatLngBounds.Builder().includes(dots.map { LatLng(it.lat, it.lon) }).build(), 120))
+        val pts = dots.map { LatLng(it.lat, it.lon) } + line.filterIndexed { i, _ -> i % 20 == 0 }.map { LatLng(it[0], it[1]) }
+        if (pts.distinct().size == 1) m.moveCamera(CameraUpdateFactory.newLatLngZoom(pts[0], 13.0))
+        else m.moveCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(pts).build(), 120))
         fitted = true
         fitAgain = 0
     }

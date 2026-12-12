@@ -178,10 +178,11 @@ class PillionMediaService : MediaLibraryService() {
             // Where the buddies showing theirs are, nearest first (a list: media apps can't draw maps).
             parentId.startsWith(WHERE) -> {
                 val fix = app.location.fix()
+                val mine = app.buddies.maps.value[parentId.removePrefix(WHERE)]?.me
                 val buddies = app.buddies.maps.value[parentId.removePrefix(WHERE)]?.buddies.orEmpty()
                     .sortedBy { b -> fix?.let { ca.pillion.buddies.Buddies.distance(it.lat, it.lon, b.lat, b.lon).first } ?: 0.0 }
                 if (buddies.isEmpty()) listOf(playable(NOTHING, "Nobody on the road", "Nobody who shows where they are is on the road right now"))
-                else buddies.map { b -> playable("$NOTHING${b.id}", b.name, ca.pillion.buddies.Buddies.near(fix, b)) }
+                else buddies.map { b -> playable("$NOTHING${b.id}", b.name, ca.pillion.buddies.Buddies.near(fix, b, mine)) }
             }
             // Quick messages ask first, like the Apps rows: opening the question
             // page changes nothing, only its YES tile sends.

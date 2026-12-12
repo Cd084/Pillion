@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import ca.pillion.App
 import ca.pillion.data.BuddyGroup
 import ca.pillion.data.QuickDraft
+import ca.pillion.data.Place
+import ca.pillion.data.RouteStop
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -75,7 +77,9 @@ import java.util.Locale
 /**
  * Buddy groups on the phone: start one (name and quick messages), invite
  * buddies with its 4-digit code or QR code, join one, change, leave or end it.
- * Each group has a map of the buddies on the road who show where they are.
+ * Each group has a map of the buddies on the road who show where they are, and
+ * can have a shared route: its creator plans it, everyone opens it in their
+ * own maps app.
  * Also opens for pillion://join/1234 links (a group's QR code scanned with the
  * phone's camera).
  */
@@ -90,6 +94,9 @@ class GroupsActivity : ComponentActivity() {
         data class Invite(val id: String) : Page
         data class JoinLink(val code: String) : Page
         data class Map(val id: String) : Page
+        /** A group's shared route, and planning one (the group's creator). */
+        data class Route(val id: String) : Page
+        data class PlanRoute(val id: String) : Page
     }
 
     private var page by mutableStateOf<Page>(Page.List)
@@ -140,8 +147,15 @@ class GroupsActivity : ComponentActivity() {
 
         // The map takes the whole screen (it can't scroll with the page).
         val shown = page
-        if (shown is Page.Map) {
-            groups.firstOrNull { it.id == shown.id }?.let { MapPage(it, error, ::act) } ?: LaunchedEffect(shown) { page = Page.List }
+        if (shown is Page.Map || shown is Page.Route || shown is Page.PlanRoute) {
+            val id = when (shown) { is Page.Map -> shown.id; is Page.Route -> shown.id; is Page.PlanRoute -> shown.id; else -> "" }
+            val g = groups.firstOrNull { it.id == id }
+            if (g == null) { LaunchedEffect(shown) { page = Page.List }; return }
+            when (shown) {
+                is Page.Map -> MapPage(g, error, ::act)
+                is Page.Route -> RoutePage(g, error, ::act)
+                else -> PlanRoutePage(g, error, busy, ::act)
+            }
             return
         }
         Column(
@@ -154,7 +168,7 @@ class GroupsActivity : ComponentActivity() {
                 Page.List -> ListPage(groups, ::act)
                 is Page.Edit -> EditPage(groups.firstOrNull { it.id == p.id }, ::act)
                 is Page.Invite -> groups.firstOrNull { it.id == p.id }?.let { InvitePage(it, ::act) } ?: LaunchedEffect(p) { page = Page.List }
-                is Page.Map -> {}
+                is Page.Map, is Page.Route, is Page.PlanRoute -> {}
                 is Page.JoinLink -> {
                     Text("Join the buddy group with code ${p.code}?", style = MaterialTheme.typography.titleLarge)
                     Text("Everyone in it hears the quick messages you send, and you hear theirs. You can leave whenever you like.",
@@ -194,9 +208,15 @@ class GroupsActivity : ComponentActivity() {
                 Text(endsText(g, android.text.format.DateFormat.is24HourFormat(this@GroupsActivity)), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
                 Text("${g.messages.size} quick messages" + if (g.owner) " · you started it" else "",
                     color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                g.route?.let { r -> Text("Route: ${r.name ?: "shared route"} · ${Buddies.routeText(r)}", color = Color.LightGray) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ page = Page.Invite(g.id) }) { Text("Invite") }
                     OutlinedButton({ page = Page.Map(g.id) }) { Text("Map") }
+                    if (g.route != null || g.owner) OutlinedButton({ page = if (g.route != null) Page.Route(g.id) else Page.PlanRoute(g.id) }) {
+                        Text(if (g.route != null) "Route" else "Plan route")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (g.owner) OutlinedButton({ page = Page.Edit(g.id) }) { Text("Change") }
                     else OutlinedButton({ page = Page.Edit(g.id) }) { Text("Messages") }
                 }
@@ -210,8 +230,11 @@ class GroupsActivity : ComponentActivity() {
     @Composable
     private fun MapPage(g: BuddyGroup, error: String, act: (suspend () -> Unit) -> Unit) {
         val maps by app.buddies.maps.collectAsState()
+        val routes by app.buddies.routes.collectAsState()
         val m = maps[g.id]
+        val route = routes[g.id]
         var fix by remember { mutableStateOf(app.location.fix()) }
+        LaunchedEffect(g.id) { app.buddies.loadRoute(g.id) }
         LaunchedEffect(g.id, g.share) {
             while (isActive) {
                 fix = app.location.fix()
@@ -253,14 +276,153 @@ class GroupsActivity : ComponentActivity() {
             }
             val me = fix?.let { MapDot(it.lat, it.lon, "You", me = true) }
             val buddies = if (g.share) m?.buddies.orEmpty() else emptyList()
-            BuddyMap(listOfNotNull(me) + buddies.map { it.dot() }, Modifier.weight(1f).fillMaxWidth())
+            BuddyMap(route?.stopDots().orEmpty() + listOfNotNull(me) + buddies.map { it.dot() }, Modifier.weight(1f).fillMaxWidth(),
+                line = route?.line.orEmpty())
             if (buddies.isNotEmpty()) Column(Modifier.padding(16.dp, 8.dp)) {
-                buddies.forEach { b -> Text("${b.name}: ${Buddies.near(fix, b)}") }
+                buddies.forEach { b -> Text("${b.name}: ${Buddies.near(fix, b, m?.me)}") }
             }
+            m?.me?.next_stop?.let { n -> Text("Next stop: ${n.name}, ${kmOf(n.metres)} along the route", Modifier.padding(16.dp, 0.dp)) }
             Text("Map © OpenStreetMap contributors, OpenFreeMap", Modifier.padding(16.dp, 4.dp),
                 color = Color.Gray, fontSize = 11.sp)
         }
     }
+
+    /** A group's shared route: where it goes, and open it in a maps app. */
+    @Composable
+    private fun RoutePage(g: BuddyGroup, error: String, act: (suspend () -> Unit) -> Unit) {
+        val routes by app.buddies.routes.collectAsState()
+        val maps by app.buddies.maps.collectAsState()
+        val r = routes[g.id] ?: g.route
+        LaunchedEffect(g.id, g.route?.updated) { app.buddies.loadRoute(g.id); app.buddies.loadMap(g.id) }
+        var sure by remember { mutableStateOf(false) }
+        Column(Modifier.safeDrawingPadding().fillMaxSize()) {
+            Column(Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ page = Page.List }) { Text("‹ Back") }
+                    Text(g.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B))
+                if (r == null) {
+                    Text("This group has no route.", color = Color.Gray)
+                    if (g.owner) Button({ page = Page.PlanRoute(g.id) }) { Text("Plan a route") }
+                    return@Column
+                }
+                Text(r.name ?: "Shared route", style = MaterialTheme.typography.titleMedium)
+                Text(Buddies.routeText(r) + (if (r.from_gpx == true) " · from a GPX file" else "") + (r.by?.let { " · set by $it" } ?: ""),
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                val next = maps[g.id]?.me?.next_stop
+                Text(r.stops.mapIndexed { i, s -> "${i + 1}. ${s.name}" }.joinToString("\n"), maxLines = 6,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                next?.let { Text("Next stop: ${it.name}, ${kmOf(it.metres)} along the route", color = MaterialTheme.colorScheme.primary) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ if (!RouteOpen.googleMaps(this@GroupsActivity, r, next)) toast("Google Maps isn't installed") }) {
+                        Text(if (next != null) "Google Maps from here" else "Open in Google Maps")
+                    }
+                    OutlinedButton({ if (!RouteOpen.gpx(this@GroupsActivity, r, g.name)) toast("No app here opens GPX files") }) {
+                        Text("Other maps app")
+                    }
+                }
+                if (r.stops.size > 11) Text("Google Maps takes 9 stops at a time: open it again from here later for the rest.",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                if (g.owner) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton({ page = Page.PlanRoute(g.id) }) { Text("Change it") }
+                    if (!sure) TextButton({ sure = true }) { Text("Remove it") }
+                    else {
+                        Text("Remove the route?")
+                        TextButton({ sure = false; act { app.buddies.clearRoute(g.id); page = Page.List } }) { Text("Yes") }
+                        TextButton({ sure = false }) { Text("No") }
+                    }
+                }
+            }
+            if (r != null) {
+                val fix = app.location.fix()
+                BuddyMap(r.stopDots() + listOfNotNull(fix?.let { MapDot(it.lat, it.lon, "You", me = true) }),
+                    Modifier.weight(1f).fillMaxWidth(), line = r.line)
+                Text("Map © OpenStreetMap contributors, OpenFreeMap · roads by OSRM", Modifier.padding(16.dp, 4.dp),
+                    color = Color.Gray, fontSize = 11.sp)
+            }
+        }
+    }
+
+    /** The group's creator plans its route: search places, add where they are,
+     *  or long-press the map; reorder; save (the server finds the roads). */
+    @Composable
+    private fun PlanRoutePage(g: BuddyGroup, error: String, busy: Boolean, act: (suspend () -> Unit) -> Unit) {
+        val routes by app.buddies.routes.collectAsState()
+        val stops = remember(g.id) { mutableStateListOf<RouteStop>().apply { addAll((routes[g.id] ?: g.route)?.stops.orEmpty()) } }
+        var name by remember(g.id) { mutableStateOf(g.route?.name.orEmpty()) }
+        var q by remember { mutableStateOf("") }
+        var found by remember { mutableStateOf<List<Place>>(emptyList()) }
+        var searching by remember { mutableStateOf(false) }
+        var searchError by remember { mutableStateOf("") }
+        val scope = rememberCoroutineScope()
+        val fix = remember { app.location.fix() }
+        // Unchanged stops: show the saved roads; changed: straight lines between stops.
+        val saved = routes[g.id]
+        val line = if (saved != null && saved.stops == stops.toList()) saved.line else stops.map { listOf(it.lat, it.lon) }
+        Column(Modifier.safeDrawingPadding().fillMaxSize()) {
+            Column(Modifier.weight(1f).padding(16.dp, 8.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ page = if (g.route != null) Page.Route(g.id) else Page.List }) { Text("‹ Back") }
+                    Text("Route for ${g.name}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                if (error.isNotEmpty()) Text(error, color = Color(0xFFFF6B6B))
+                OutlinedTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth(), label = { Text("Route name (optional)") }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(q, { q = it }, Modifier.weight(1f), label = { Text("Find a place") }, singleLine = true)
+                    Button({
+                        searching = true; searchError = ""
+                        scope.launch {
+                            try { found = app.buddies.places(q) ; if (found.isEmpty()) searchError = "Nothing found" }
+                            catch (e: Exception) { if (e is CancellationException) throw e; searchError = e.message ?: "Search failed" }
+                            finally { searching = false }
+                        }
+                    }, enabled = q.trim().length >= 3 && !searching) { Text("Find") }
+                }
+                if (searchError.isNotEmpty()) Text(searchError, color = Color.Gray)
+                found.forEach { p ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name)
+                            if (p.detail.isNotEmpty()) Text(p.detail, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton({ stops.add(RouteStop(p.name, p.lat, p.lon)); found = emptyList(); q = "" }) { Text("Add") }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ app.location.fix()?.let { stops.add(RouteStop("Stop ${stops.size + 1}", it.lat, it.lon)) } ?: toast("No position yet") }) {
+                        Text("Add where I am")
+                    }
+                }
+                Text("Or long-press the map to add a stop there. The first stop is the start, the last is the end.",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                stops.forEachIndexed { i, s ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${i + 1}. ${s.name}", Modifier.weight(1f))
+                        if (i > 0) TextButton({ stops.add(i - 1, stops.removeAt(i)) }) { Text("↑") }
+                        if (i < stops.size - 1) TextButton({ stops.add(i + 1, stops.removeAt(i)) }) { Text("↓") }
+                        TextButton({ stops.removeAt(i) }) { Text("✕") }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ act { app.buddies.setRoute(g.id, name.trim(), stops.toList()); page = Page.Route(g.id) } },
+                        enabled = stops.size >= 2 && !busy) { Text(if (busy) "Finding the roads…" else "Save route") }
+                    OutlinedButton({ page = if (g.route != null) Page.Route(g.id) else Page.List }) { Text("Cancel") }
+                }
+            }
+            BuddyMap(stops.mapIndexed { i, s -> MapDot(s.lat, s.lon, "${i + 1} ${s.name}", stop = true) } +
+                listOfNotNull(fix?.let { MapDot(it.lat, it.lon, "You", me = true) }),
+                Modifier.fillMaxWidth().height(280.dp), line = line,
+                onLongPress = { lat, lon -> stops.add(RouteStop("Stop ${stops.size + 1}", lat, lon)) })
+            Text("Map © OpenStreetMap contributors, OpenFreeMap · places by Nominatim", Modifier.padding(16.dp, 4.dp),
+                color = Color.Gray, fontSize = 11.sp)
+        }
+    }
+
+    private fun toast(t: String) = android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show()
+
+    private fun kmOf(m: Double) = if (m < 1000) "${(m / 50).toInt() * 50} m" else if (m < 10_000) "%.1f km".format(m / 1000) else "${(m / 1000).toInt()} km"
 
     @Composable
     private fun Leave(g: BuddyGroup, act: (suspend () -> Unit) -> Unit) {

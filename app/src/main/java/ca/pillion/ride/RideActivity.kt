@@ -66,6 +66,8 @@ import ca.pillion.App
 import ca.pillion.R
 import ca.pillion.buddies.Buddies
 import ca.pillion.buddies.dot
+import ca.pillion.buddies.stopDots
+import androidx.lifecycle.lifecycleScope
 import ca.pillion.data.BuddyGroup
 import ca.pillion.data.BuddyMsg
 import ca.pillion.data.HaButton
@@ -374,7 +376,7 @@ class RideActivity : ComponentActivity() {
         var mapFor by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) { app.buddies.refresh() }
 
-        val shownMap = groups.firstOrNull { it.id == mapFor && it.share }
+        val shownMap = groups.firstOrNull { it.id == mapFor && (it.share || it.route != null) }
         if (shownMap != null) { GroupMapView(shownMap) { mapFor = null }; return }
 
         val a = asking
@@ -405,7 +407,16 @@ class RideActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${g.name} · $n ${if (n == 1) "other" else "others"}", Modifier.weight(1f), fontSize = 18.sp,
                             color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (g.share) BigButton("Map", R.drawable.ic_group, Color(0xFF1E293B),
+                        // The group's route: straight into Google Maps from here.
+                        g.route?.let { r -> BigButton("Route", R.drawable.ic_route, Color(0xFF5B21B6),
+                            Modifier.heightIn(min = 56.dp), fontSize = 18.sp, iconSize = 24.dp, horizontal = true) {
+                            lifecycleScope.launch {
+                                val full = app.buddies.loadRoute(g.id) ?: r
+                                if (!ca.pillion.buddies.RouteOpen.googleMaps(this@RideActivity, full, app.buddies.nextStop(g.id)))
+                                    android.widget.Toast.makeText(this@RideActivity, "Google Maps isn't installed", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        } }
+                        if (g.share || g.route != null) BigButton("Map", R.drawable.ic_group, Color(0xFF1E293B),
                             Modifier.heightIn(min = 56.dp), fontSize = 18.sp, iconSize = 24.dp, horizontal = true) { mapFor = g.id }
                     }
                 }
@@ -435,17 +446,24 @@ class RideActivity : ComponentActivity() {
     @Composable
     private fun GroupMapView(g: BuddyGroup, back: () -> Unit) {
         val maps by app.buddies.maps.collectAsState()
+        val routes by app.buddies.routes.collectAsState()
         val fix = app.location.fix()
         val buddies = maps[g.id]?.buddies.orEmpty()
-        LaunchedEffect(g.id) { app.buddies.loadMap(g.id) }
+        val mine = maps[g.id]?.me
+        val route = routes[g.id]
+        LaunchedEffect(g.id) { app.buddies.loadMap(g.id); app.buddies.loadRoute(g.id) }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BigButton("Back to ${g.name}", R.drawable.ic_close, Color(0xFF1E293B), Modifier.fillMaxWidth().heightIn(min = 64.dp),
                 fontSize = 20.sp, iconSize = 28.dp, horizontal = true, onClick = back)
-            ca.pillion.buddies.BuddyMap(listOfNotNull(fix?.let { ca.pillion.buddies.MapDot(it.lat, it.lon, "You", me = true) }) +
-                buddies.map { it.dot() }, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)))
-            if (buddies.isEmpty()) Text("Nobody showing theirs is on the road right now", fontSize = 18.sp, color = Color.Gray)
+            ca.pillion.buddies.BuddyMap(route?.stopDots().orEmpty() +
+                listOfNotNull(fix?.let { ca.pillion.buddies.MapDot(it.lat, it.lon, "You", me = true) }) +
+                buddies.map { it.dot() }, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)),
+                line = route?.line.orEmpty())
+            mine?.next_stop?.let { Text("Next stop: ${it.name}", fontSize = 20.sp, color = Color(0xFFC4B5FD), maxLines = 1,
+                overflow = TextOverflow.Ellipsis) }
+            if (buddies.isEmpty() && g.share) Text("Nobody showing theirs is on the road right now", fontSize = 18.sp, color = Color.Gray)
             buddies.forEach { b ->
-                Text("${b.name}: ${Buddies.near(fix, b)}", fontSize = 20.sp, color = Color.White,
+                Text("${b.name}: ${Buddies.near(fix, b, mine)}", fontSize = 20.sp, color = Color.White,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

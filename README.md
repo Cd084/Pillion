@@ -137,6 +137,15 @@ The screenshots show made-up people.
   screen's Group tab). In the car, Android Auto only lets navigation and
   points-of-interest apps draw maps, so the Group tab has **Where everyone is**:
   a list like "Sam, 2.4 km behind".
+- **Shared routes**: whoever started a group can give it one route: stops
+  planned in the app (search a place, add where you are, or long-press the
+  map) or on the settings page, where a GPX file can be loaded too. The roads
+  between the stops come from an OSRM router (the public one by default).
+  Everyone in the group sees it on the group map and opens it in their own maps
+  app: **Google Maps from here** (the stops still to go), or **Other maps app**
+  (a GPX file for OsmAnd, Organic Maps and others). Buddies then show as "3 km
+  ahead on the route" or "off the route", and the car's Group tab gets a
+  **Next stop** tile that hands the next stop to the car's navigation app.
 - **Home Assistant buttons**: garage door, lights, scripts, scenes. Each tap
   does the sensible thing, such as opening the garage if it's closed. A button
   can be set to ask YES/NO first.
@@ -332,6 +341,10 @@ The app's privacy policy is in [PRIVACY.md](PRIVACY.md).
   takes them off the map straight away.
 - The map's tiles come from OpenFreeMap (OpenStreetMap data), with no key or
   account. They don't carry buddies' positions: those are drawn on the phone.
+- Shared routes: your server asks the OSRM router (set on the admin page;
+  router.project-osrm.org by default) for the roads between a route's stops,
+  and OpenStreetMap's Nominatim when you search for a place. They get the
+  stops' coordinates or the search words, from your server, not your phone.
 - The maps route sent with a message is only time, distance and ETA; the maps
   app doesn't share the destination.
 - Event, home and contact addresses are turned into map points with

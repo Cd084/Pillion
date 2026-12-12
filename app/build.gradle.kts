@@ -21,8 +21,8 @@ android {
         applicationId = "ca.pillion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.13.1"
+        versionCode = 19
+        versionName = "0.14.0"
     }
 
     signingConfigs {

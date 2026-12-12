@@ -21,6 +21,12 @@ while they're on the road (off unless they turn it on). Only members who show
 theirs see the others. Each member can also set how far away buddies may be
 and still show on their map. A phone leaving the road takes itself off
 straight away.
+
+Shared routes: the person who started the group can set one route for it
+(stops planned in the app or on the web, or a GPX file). Everyone in the group
+gets it to open in their own maps app, and the group map says who's ahead,
+who's behind and who's off the route.
+
 Sent quick messages are kept for a day so a phone that was offline for a
 moment still gets them, then deleted with their positions.
 """
@@ -34,7 +40,7 @@ import time
 import uuid
 from typing import Any
 
-from . import config
+from . import config, routes
 
 KEEP_S = 24 * 3600         # sent quick messages (and positions) are deleted after this
 LAST_S = 24 * 3600         # a group is deleted this long after its last trip
@@ -84,6 +90,8 @@ def _db() -> sqlite3.Connection:
     if "share" not in [r[1] for r in c.execute("PRAGMA table_info(grp_member)")]:   # 0.13: the group map
         c.execute("ALTER TABLE grp_member ADD COLUMN share INTEGER DEFAULT 0")
         c.execute("ALTER TABLE grp_member ADD COLUMN map_km INTEGER DEFAULT 0")
+    if "route" not in [r[1] for r in c.execute("PRAGMA table_info(grp)")]:   # 0.14: shared routes
+        c.execute("ALTER TABLE grp ADD COLUMN route TEXT")
     c.execute("UPDATE grp SET active=created WHERE active IS NULL")
     for (gid,) in c.execute("SELECT id FROM grp WHERE length(code) != ?", (CODE_LEN,)).fetchall():
         c.execute("UPDATE grp SET code=? WHERE id=?", (_code(c), gid))
@@ -148,11 +156,11 @@ def _names(cfg: dict) -> dict[str, str]:
     return {p["id"]: p.get("name") or "Someone" for p in cfg["profiles"]}
 
 
-_COLS = "g.id, g.name, g.code, g.owner, g.created, g.messages, g.active, g.first_ride"
+_COLS = "g.id, g.name, g.code, g.owner, g.created, g.messages, g.active, g.first_ride, g.route"
 
 
 def _view(c: sqlite3.Connection, cfg: dict, row: tuple, me: str) -> dict:
-    gid, name, code, owner, created, messages, active, first_ride = row
+    gid, name, code, owner, created, messages, active, first_ride, route = row
     names = _names(cfg)
     rows = c.execute("SELECT profile, share, map_km FROM grp_member WHERE grp=? ORDER BY joined", (gid,)).fetchall()
     members = [{"id": pid, "name": names.get(pid, "Someone"), "owner": pid == owner, "me": pid == me,
@@ -162,7 +170,8 @@ def _view(c: sqlite3.Connection, cfg: dict, row: tuple, me: str) -> dict:
             "share": bool(mine_[1]), "map_km": mine_[2] or 0,
             "max_members": MAX_MEMBERS, "messages": json.loads(messages or "[]"),
             "created": created, "last_trip": active if active != created else None,
-            "first_ride": first_ride, "ends": _ends(active or created, first_ride)}
+            "first_ride": first_ride, "ends": _ends(active or created, first_ride),
+            "route": _route_summary(route)}
 
 
 def expire() -> list[str]:
@@ -384,9 +393,11 @@ def positions(cfg: dict, me: str, gid: str) -> dict:
     old are left out."""
     now = time.time()
     with _db() as c:
-        if not _member(c, gid, me):
+        grow = _member(c, gid, me)
+        if not grow:
             raise GroupError("no such group (it may have ended)")
         rows = c.execute("SELECT profile, share, map_km FROM grp_member WHERE grp=?", (gid,)).fetchall()
+    ln = _line(gid, grow[8])
     mine_ = next(r for r in rows if r[0] == me)
     names = _names(cfg)
 
@@ -399,7 +410,17 @@ def positions(cfg: dict, me: str, gid: str) -> dict:
 
     me_spot = spot(me)
     out = {"sharing": bool(mine_[1]), "map_km": mine_[2] or 0, "me": me_spot, "buddies": [],
-           "others_sharing": sum(1 for pid, share, _ in rows if share and pid != me and pid in names)}
+           "others_sharing": sum(1 for pid, share, _ in rows if share and pid != me and pid in names),
+           "route_updated": ln[0] if ln else None}
+    if ln and me_spot:
+        # Where I am on the route, and the next stop ahead (your own position
+        # is always yours to see, shared or not).
+        _on_route(ln, me_spot)
+        if not me_spot["off_route"]:
+            nxt = next((st for st in ln[3] if st["along_m"] > me_spot["along_m"] + 150), None)
+            if nxt:
+                me_spot["next_stop"] = {"name": nxt["name"], "lat": nxt["lat"], "lon": nxt["lon"],
+                                        "metres": nxt["along_m"] - me_spot["along_m"]}
     if not mine_[1]:
         return out
     for pid, share, _ in rows:
@@ -410,8 +431,82 @@ def positions(cfg: dict, me: str, gid: str) -> dict:
             continue
         if mine_[2] and me_spot and _metres((me_spot["lat"], me_spot["lon"]), (b["lat"], b["lon"])) > mine_[2] * 1000:
             continue
+        if ln:
+            _on_route(ln, b)
         out["buddies"].append(b)
     return out
+
+
+# ---------------------------------------------------------------- shared routes
+
+# gid -> (updated, line, cumulative metres, stops with "along_m")
+_lines: dict[str, tuple] = {}
+
+
+def _route_summary(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    r = json.loads(raw)
+    out = {k: r.get(k) for k in ("name", "stops", "distance_m", "duration_s", "updated", "by", "from_gpx")}
+    out["points"] = len(r.get("line") or [])
+    return out
+
+
+def check_owner(me: str, gid: str) -> str:
+    """Only the group's owner may change its route. Returns the group's name."""
+    with _db() as c:
+        return _owned(c, gid, me, "change the route")[1]
+
+
+def set_route(cfg: dict, me: str, gid: str, route: dict | None) -> dict:
+    """The owner sets the group's route ({name, stops, line, distance_m,
+    duration_s, from_gpx}), or with None takes it away."""
+    with _db() as c:
+        _owned(c, gid, me, "change the route")
+        if route is None:
+            c.execute("UPDATE grp SET route=NULL WHERE id=?", (gid,))
+        else:
+            keep = {k: route.get(k) for k in ("name", "stops", "line", "distance_m", "duration_s", "from_gpx")}
+            keep["line"] = [list(p) for p in keep.get("line") or []]
+            keep.update(updated=int(time.time()), by=_names(cfg).get(me, "Someone"))
+            c.execute("UPDATE grp SET route=? WHERE id=?", (json.dumps(keep, separators=(",", ":")), gid))
+        _lines.pop(gid, None)
+        return _view(c, cfg, _member(c, gid, me), me)
+
+
+def route(me: str, gid: str) -> dict | None:
+    """The group's route with its line ([[lat, lon], ...]), or None."""
+    with _db() as c:
+        row = _member(c, gid, me)
+    if not row:
+        raise GroupError("no such group (it may have ended)")
+    if not row[8]:
+        return None
+    return {**_route_summary(row[8]), "line": json.loads(row[8]).get("line") or [], "group": row[1]}
+
+
+def _line(gid: str, raw: str | None) -> tuple | None:
+    if not raw:
+        return None
+    r = json.loads(raw)
+    hit = _lines.get(gid)
+    if hit and hit[0] == r.get("updated"):
+        return hit
+    line = [tuple(p) for p in r.get("line") or []]
+    if len(line) < 2:
+        return None
+    cum = routes.cumulative(line)
+    stops = [{**s, "along_m": round(routes.project(line, cum, (s["lat"], s["lon"]))[0])} for s in r.get("stops") or []]
+    hit = (r.get("updated"), line, cum, stops)
+    _lines[gid] = hit
+    return hit
+
+
+def _on_route(ln: tuple, spot: dict) -> None:
+    """Adds along_m / off_m (and off_route) to a map spot."""
+    along, off = routes.project(ln[1], ln[2], (spot["lat"], spot["lon"]))
+    spot["along_m"], spot["off_m"] = round(along), round(off)
+    spot["off_route"] = off > routes.OFF_ROUTE_M
 
 
 # ---------------------------------------------------------------- quick messages

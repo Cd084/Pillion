@@ -446,6 +446,7 @@ function renderGroups() {
       <p>${members} <span class="dim">${g.members.length} of ${g.max_members}.${others.length ? "" : " Nobody else yet: invite buddies."}</span></p>
       <p class="dim">${endsText(g)}</p>
       ${mapBox(g, i)}
+      ${routeBox(g, i)}
       <label>Quick messages</label>${msgs}
     </div>`;
   }).join("") || '<p class="dim">You\'re not in any buddy groups.</p>';
@@ -477,6 +478,75 @@ function mapBox(g, i) {
     </div>
     <p class="dim">${showing.length ? "Showing theirs: " + showing.join(", ") + "." : "Nobody else is showing theirs yet."}
       Only people who show theirs see the others. The map is in the Pillion app (Buddy groups, Map).</p>`;
+}
+// ---- shared route: the group's creator plans it, everyone gets it
+let RT = {};   // group id -> {name, stops} while the owner is editing
+const km = m => m >= 10000 ? Math.round(m / 1000) + " km" : (m / 1000).toFixed(1) + " km";
+const hm = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+function gmapsUrl(stops) {
+  const ll = s => `${s.lat},${s.lon}`, mid = stops.slice(1, -1).slice(0, 9);
+  return "https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=" + ll(stops[0]) +
+    "&destination=" + ll(stops[stops.length - 1]) + (mid.length ? "&waypoints=" + encodeURIComponent(mid.map(ll).join("|")) : "");
+}
+function routeBox(g, i) {
+  const r = g.route, ed = RT[g.id];
+  let out = `<label>Shared route</label>`;
+  if (r && !ed) {
+    out += `<p><b>${esc(r.name || "Route")}</b> <span class="dim">· ${r.stops.length} stops${r.distance_m ? " · " + km(r.distance_m) : ""}${
+      r.duration_s ? " · about " + hm(r.duration_s) : ""}${r.from_gpx ? " · from a GPX file" : ""} · set by ${esc(r.by || "the group")}</span></p>
+      <ol>${r.stops.map(s => `<li>${esc(s.name)}</li>`).join("")}</ol>
+      <div class="btns"><a class="small" href="${gmapsUrl(r.stops)}" target="_blank" rel="noopener">Open in Google Maps</a>
+        <a class="small" href="/rider/api/groups/${g.id}/route.gpx">Download GPX</a>
+        ${g.owner ? `<button class="small" type="button" onclick="editRoute(${i})">Change the route</button>
+        <button class="small" type="button" onclick="clearRoute(${i})">Remove it</button>` : ""}</div>
+      ${r.stops.length > 11 ? '<p class="dim">Google Maps takes the first 9 stops in between; the Pillion app opens the rest from where you are.</p>' : ""}`;
+  } else if (!ed) {
+    out += `<p class="dim">${g.owner ? "No route yet. Plan one and everyone in the group gets it, to open in their own maps app." :
+      "No route yet. The person who started the group can set one."}</p>` +
+      (g.owner ? `<div class="btns"><button class="small" type="button" onclick="editRoute(${i})">Plan a route</button>
+        <label class="small" style="display:inline-block; margin:0; cursor:pointer"><input type="file" accept=".gpx,application/gpx+xml" hidden onchange="gpxRoute(${i}, this)"><span class="badge">Load a GPX file</span></label></div>` : "");
+  } else {
+    out += `<input style="max-width:320px" maxlength="80" placeholder="Route name (optional)" value="${esc(ed.name)}" oninput="RT['${g.id}'].name=this.value">
+      <ol>${ed.stops.map((s, j) => `<li>${esc(s.name)} <span class="dim">${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</span>
+        ${j ? `<a href="#" onclick="moveStop('${g.id}',${j},-1);return false">up</a>` : ""}
+        ${j < ed.stops.length - 1 ? `<a href="#" onclick="moveStop('${g.id}',${j},1);return false">down</a>` : ""}
+        <a href="#" onclick="RT['${g.id}'].stops.splice(${j},1); renderGroups();return false">remove</a></li>`).join("")}</ol>
+      ${ed.stops.length ? "" : '<p class="dim">Add the start first, then stops, then the end.</p>'}
+      <div class="row" style="align-items:center">
+        <div><input id="rt-q-${g.id}" placeholder="Search for a place, or type lat, lon" onkeydown="if(event.key==='Enter'){event.preventDefault();findPlace('${g.id}')}"></div>
+        <div style="flex:0 0 auto"><button class="small" type="button" onclick="findPlace('${g.id}')">Find</button></div>
+      </div>
+      <div id="rt-found-${g.id}"></div>
+      <div class="btns"><button class="small primary" type="button" onclick="saveRoute(${i})" ${ed.stops.length < 2 ? "disabled" : ""}>Save route</button>
+        <button class="small" type="button" onclick="delete RT['${g.id}']; renderGroups()">Cancel</button></div>
+      <p class="hint">Roads between the stops come from the OSRM router; place search from OpenStreetMap.</p>`;
+  }
+  return out;
+}
+function editRoute(i) { const g = G[i]; RT[g.id] = {name: g.route?.name || "", stops: (g.route?.stops || []).map(s => ({...s}))}; renderGroups(); }
+function moveStop(gid, j, d) { const s = RT[gid].stops; [s[j], s[j + d]] = [s[j + d], s[j]]; renderGroups(); }
+let FOUND = {};
+async function findPlace(gid) {
+  const q = $("rt-q-" + gid).value.trim(), box = $("rt-found-" + gid);
+  const ll = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (ll) { addStop(gid, {name: `Stop ${RT[gid].stops.length + 1}`, lat: +ll[1], lon: +ll[2]}); return; }
+  box.innerHTML = '<p class="dim">Searching…</p>';
+  try {
+    FOUND[gid] = (await api("/rider/api/places?q=" + encodeURIComponent(q))).places;
+    box.innerHTML = FOUND[gid].map((p, k) => `<div><a href="#" onclick="addStop('${gid}', FOUND['${gid}'][${k}]);return false">Add</a>
+      <b>${esc(p.name)}</b> <span class="dim">${esc(p.detail)}</span></div>`).join("") || '<p class="dim">Nothing found.</p>';
+  } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+}
+function addStop(gid, p) { RT[gid].stops.push({name: p.name, lat: p.lat, lon: p.lon}); renderGroups(); }
+const saveRoute = i => groupCall(async () => {
+  const g = G[i]; await api(`/rider/api/groups/${g.id}/route`, {method: "PUT", body: JSON.stringify(RT[g.id])}); delete RT[g.id]; });
+const clearRoute = i => confirm(`Remove the route from ${G[i].name}?`) && groupCall(() =>
+  api(`/rider/api/groups/${G[i].id}/route`, {method: "DELETE"}));
+async function gpxRoute(i, input) {
+  const f = input.files[0]; if (!f) return;
+  if (f.size > 5e6) { $("g-error").textContent = "That GPX file is too big (5 MB at most)."; return; }
+  const text = await f.text();
+  groupCall(() => api(`/rider/api/groups/${G[i].id}/route/gpx`, {method: "POST", body: JSON.stringify({gpx: text, name: f.name.replace(/\.gpx$/i, "")})}));
 }
 const setMine = (i, body) => groupCall(() => api(`/rider/api/groups/${G[i].id}/me`, {method: "PUT", body: JSON.stringify(body)}));
 async function groupCall(f) { $("g-error").textContent = ""; try { await f(); } catch (e) { $("g-error").textContent = e.message; } loadGroups(); }

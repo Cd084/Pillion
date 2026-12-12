@@ -9,6 +9,9 @@ import ca.pillion.data.BuddyMsg
 import ca.pillion.data.BuddySpot
 import ca.pillion.data.Fix
 import ca.pillion.data.GroupMap
+import ca.pillion.data.GroupRoute
+import ca.pillion.data.Place
+import ca.pillion.data.RouteStop
 import ca.pillion.data.QuickDraft
 import ca.pillion.data.QuickMsg
 import kotlinx.coroutines.CancellationException
@@ -69,6 +72,10 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
     /** Group maps by group id, as last fetched (on the road, or while a map is open). */
     val maps: StateFlow<Map<String, GroupMap>> = _maps
 
+    private val _routes = MutableStateFlow<Map<String, GroupRoute>>(emptyMap())
+    /** Groups' shared routes with their lines, as loaded. */
+    val routes: StateFlow<Map<String, GroupRoute>> = _routes
+
     /** What was last sent, for the screens: group id, text, when (elapsed ms). */
     @Volatile var lastSent: Triple<String, String, Long>? = null
 
@@ -85,7 +92,18 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
 
     suspend fun refresh() {
         runCatching { app.server.groups() }
-            .onSuccess { g -> _groups.value = g; prefs.edit().putString("groups", json.encodeToString(listSer, g)).apply() }
+            .onSuccess { g ->
+                val before = _groups.value.associateBy { it.id }
+                _groups.value = g
+                prefs.edit().putString("groups", json.encodeToString(listSer, g)).apply()
+                // Someone else set a new route for one of the groups: say so on the road.
+                g.filter { !it.owner && it.route != null && before[it.id] != null &&
+                           before[it.id]?.route?.updated != it.route.updated }.forEach { gr ->
+                    if (app.active && app.settings.speak)
+                        app.speaker.say("New route for ${gr.name}: ${routeText(gr.route!!)}.", add = true)
+                }
+                _routes.update { r -> r.filterKeys { id -> g.any { it.id == id && it.route?.updated == r[id]?.updated } } }
+            }
             .onFailure { Log.w(TAG, "groups", it) }
         groupsLoaded = SystemClock.elapsedRealtime()
     }
@@ -116,9 +134,34 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
 
     /** Fetch one group's map now (an open map screen does this every few seconds). */
     suspend fun loadMap(id: String): GroupMap? = runCatching { app.server.groupMap(id) }
-        .onSuccess { m -> _maps.update { it + (id to m) } }
+        .onSuccess { m ->
+            _maps.update { it + (id to m) }
+            if (m.route_updated != group(id)?.route?.updated) refresh()
+            if (m.route_updated != null && _routes.value[id]?.updated != m.route_updated) loadRoute(id)
+        }
         .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "map", it) }
         .getOrNull()
+
+    /** A group's route with its line (loaded once per change). */
+    suspend fun loadRoute(id: String): GroupRoute? {
+        val want = group(id)?.route ?: run { _routes.update { it - id }; return null }
+        _routes.value[id]?.takeIf { it.updated == want.updated }?.let { return it }
+        return runCatching { app.server.groupRoute(id) }
+            .onSuccess { r -> _routes.update { if (r == null) it - id else it + (id to r) } }
+            .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "route", it) }
+            .getOrNull()
+    }
+
+    /** The group's owner sets or removes its route. Throws with the server's reason. */
+    suspend fun setRoute(id: String, name: String, stops: List<RouteStop>): BuddyGroup =
+        app.server.setRoute(id, name, stops).also { changed(); loadRoute(id) }
+    suspend fun clearRoute(id: String): BuddyGroup =
+        app.server.clearRoute(id).also { _routes.update { m -> m - id }; changed() }
+    suspend fun places(q: String): List<Place> = app.server.places(q, app.location.fix())
+
+    /** Where the user is on a group's route: the next stop ahead (null when
+     *  off the route, or not on the road). */
+    fun nextStop(id: String) = _maps.value[id]?.me?.next_stop
 
     /** Anyone showing on a group map the user shows theirs on. */
     val sharing get() = _groups.value.any { it.share }
@@ -172,7 +215,7 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
                             .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "here", it) }
                     }
                 }
-                _groups.value.filter { it.share }.forEach { loadMap(it.id) }
+                _groups.value.filter { it.share || it.route != null }.forEach { loadMap(it.id) }
             } else if (wasOnRoad) {
                 saidWhere = 0L
                 _maps.value = emptyMap()
@@ -227,16 +270,19 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
         /** A buddy on the map, from [me], for a screen: "2.4 km behind", "800 m
          *  north", "right by you"; with ", 3 min ago" when it's old. Ahead or
          *  behind when the user is moving, otherwise a compass direction. */
-        fun near(me: Fix?, b: BuddySpot): String {
+        fun near(me: Fix?, b: BuddySpot, mine: BuddySpot? = null): String {
             val ago = if (b.age >= 90) ", ${b.age / 60} min ago" else ""
-            me ?: return "on the road$ago"
+            // On a group route: ahead or behind along it, or off it.
+            if (mine?.along_m != null && b.along_m != null && !mine.off_route) {
+                if (b.off_route) return "off the route$ago"
+                val d = b.along_m - mine.along_m
+                if (abs(d) < 150) return "right by you$ago"
+                return "${dist(abs(d))} ${if (d > 0) "ahead" else "behind"} on the route$ago"
+            }
+            me ?: return if (b.off_route) "off the route$ago" else "on the road$ago"
             val (metres, bearing) = distance(me.lat, me.lon, b.lat, b.lon)
             if (metres < 150) return "right by you$ago"
-            val dist = when {
-                metres < 1000 -> "${(metres / 50).roundToInt() * 50} m"
-                metres < 10_000 -> "${"%.1f".format(metres / 1000)} km"
-                else -> "${(metres / 1000).roundToInt()} km"
-            }
+            val dist = dist(metres)
             val heading = me.bearing?.takeIf { (me.speed_mps ?: 0.0) >= 3.0 }
             val dir = if (heading != null) {
                 val turn = (bearing - heading + 540) % 360 - 180
@@ -248,6 +294,23 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
                 }
             } else compass(bearing)
             return "$dist $dir$ago"
+        }
+
+        private fun dist(metres: Double) = when {
+            metres < 1000 -> "${(metres / 50).roundToInt() * 50} m"
+            metres < 10_000 -> "${"%.1f".format(metres / 1000)} km"
+            else -> "${(metres / 1000).roundToInt()} km"
+        }
+
+        /** "3 stops, 412 km, about 5 hours" (for screens; speech reads it fine). */
+        fun routeText(r: GroupRoute): String {
+            val parts = mutableListOf("${r.stops.size} stops")
+            r.distance_m?.let { parts += dist(it) }
+            r.duration_s?.let { s ->
+                val m = (s / 60).roundToInt()
+                parts += if (m >= 60) "about ${m / 60} h${if (m % 60 >= 1) " ${m % 60} min" else ""}" else "about $m min"
+            }
+            return parts.joinToString(", ")
         }
 
         /** Metres and compass bearing (degrees) from one point to another. */

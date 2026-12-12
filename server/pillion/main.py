@@ -26,7 +26,7 @@ import segno
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import agenda, ai, config, groups, ha, learn, ride
+from . import agenda, ai, config, groups, ha, learn, ride, routes
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("pillion")
@@ -42,6 +42,7 @@ COOKIE = "pillion_rider"
 SESSION_DAYS = 30
 LINK_MINUTES = 10
 MAX_BODY = 256_000
+MAX_GPX_BODY = 6_000_000  # a GPX file for a group route
 
 
 # ---------------------------------------------------------------- storage
@@ -164,7 +165,8 @@ def rider_auth(request: Request) -> tuple[dict, dict, str]:
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    if int(request.headers.get("content-length") or 0) > MAX_BODY:
+    limit = MAX_GPX_BODY if request.url.path.endswith("/route/gpx") else MAX_BODY
+    if int(request.headers.get("content-length") or 0) > limit:
         return JSONResponse({"detail": "request too big"}, status_code=413)
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -595,6 +597,59 @@ def _end(prof: dict, gid: str) -> dict:
     return {"ok": True}
 
 
+def _route_call(f, *args):
+    try:
+        return f(*args)
+    except (groups.GroupError, routes.RouteError) as e:
+        raise HTTPException(409, str(e))
+
+
+async def _plan_route(cfg: dict, prof: dict, gid: str, body: dict) -> dict:
+    """body: {name?, stops: [{name, lat, lon}]} -> the roads from OSRM, saved
+    as the group's route. Only the group's owner."""
+    gname = _route_call(groups.check_owner, prof["id"], gid)
+    stops = _route_call(routes.clean_stops, body.get("stops"))
+    try:
+        way = await routes.plan(cfg, stops)
+    except routes.RouteError as e:
+        raise HTTPException(409, str(e))
+    name = " ".join(str(body.get("name") or "").split())[:80] or f"{stops[0]['name']} to {stops[-1]['name']}"
+    g = _route_call(groups.set_route, cfg, prof["id"], gid, {"name": name, "stops": stops, "from_gpx": False, **way})
+    log.info("%s set a %d-stop route for buddy group %s", prof["name"], len(stops), gname)
+    return g
+
+
+def _gpx_route(cfg: dict, prof: dict, gid: str, body: dict) -> dict:
+    """body: {gpx: the file's text, name?}. A track in the file is used as it
+    is; otherwise its route points or waypoints are the stops."""
+    gname = _route_call(groups.check_owner, prof["id"], gid)
+    stops, trk = _route_call(routes.parse_gpx, str(body.get("gpx") or ""))
+    return stops, trk, gname
+
+
+async def _gpx_save(cfg: dict, prof: dict, gid: str, body: dict) -> dict:
+    stops, trk, gname = _gpx_route(cfg, prof, gid, body)
+    if len(trk) >= 2:
+        way = routes.from_track(trk)
+    else:
+        try:
+            way = await routes.plan(cfg, stops)
+        except routes.RouteError as e:
+            raise HTTPException(409, str(e))
+    name = " ".join(str(body.get("name") or "").split())[:80] or f"{stops[0]['name']} to {stops[-1]['name']}"
+    g = _route_call(groups.set_route, cfg, prof["id"], gid, {"name": name, "stops": stops, "from_gpx": True, **way})
+    log.info("%s loaded a GPX route for buddy group %s", prof["name"], gname)
+    return g
+
+
+async def _places(q: str, lat: float | None, lon: float | None) -> dict:
+    try:
+        found = await routes.search(q, (lat, lon) if lat is not None and lon is not None else None)
+    except routes.RouteError as e:
+        raise HTTPException(503, str(e))
+    return {"places": found}
+
+
 def join_qr(code: str) -> str:
     """The QR code for joining: pillion://join/1234 (the Pillion app scans it,
     or the phone's camera hands it to the app)."""
@@ -667,6 +722,31 @@ async def phone_group_mine(gid: str, body: dict, auth: tuple = Depends(phone_aut
     """The user's own choices for a group: {share?, map_km?}."""
     cfg, prof = auth
     return _group_call(groups.set_mine, cfg, prof["id"], gid, body)
+
+
+@app.get("/api/groups/{gid}/route")
+async def phone_group_route(gid: str, auth: tuple = Depends(phone_auth)):
+    """The group's shared route with its line, or {"route": null}."""
+    return {"route": _route_call(groups.route, auth[1]["id"], gid)}
+
+
+@app.put("/api/groups/{gid}/route")
+async def phone_group_route_set(gid: str, body: dict, auth: tuple = Depends(phone_auth)):
+    """body: {name?, stops: [{name, lat, lon}]}. Only the group's owner."""
+    cfg, prof = auth
+    return await _plan_route(cfg, prof, gid, body)
+
+
+@app.delete("/api/groups/{gid}/route")
+async def phone_group_route_clear(gid: str, auth: tuple = Depends(phone_auth)):
+    cfg, prof = auth
+    return _route_call(groups.set_route, cfg, prof["id"], gid, None)
+
+
+@app.get("/api/places")
+async def phone_places(q: str, lat: float | None = None, lon: float | None = None, auth: tuple = Depends(phone_auth)):
+    """Place search for route stops (OpenStreetMap's Nominatim, asked from here)."""
+    return await _places(q, lat, lon)
 
 
 @app.put("/api/groups/{gid}")
@@ -899,6 +979,47 @@ async def rider_group_mine(gid: str, body: dict, auth: tuple = Depends(rider_aut
     """The rider's own choices for a group: {share?, map_km?}."""
     cfg, prof, _ = auth
     return _with_qr(_group_call(groups.set_mine, cfg, prof["id"], gid, body))
+
+
+@app.get("/rider/api/groups/{gid}/route")
+async def rider_group_route(gid: str, auth: tuple = Depends(rider_auth)):
+    return {"route": _route_call(groups.route, auth[1]["id"], gid)}
+
+
+@app.put("/rider/api/groups/{gid}/route")
+async def rider_group_route_set(gid: str, body: dict, auth: tuple = Depends(rider_auth)):
+    """body: {name?, stops: [{name, lat, lon}]}. Only the group's owner."""
+    cfg, prof, _ = auth
+    return _with_qr(await _plan_route(cfg, prof, gid, body))
+
+
+@app.post("/rider/api/groups/{gid}/route/gpx")
+async def rider_group_route_gpx(gid: str, body: dict, auth: tuple = Depends(rider_auth)):
+    """body: {gpx: the GPX file's text, name?}. Only the group's owner."""
+    cfg, prof, _ = auth
+    return _with_qr(await _gpx_save(cfg, prof, gid, body))
+
+
+@app.delete("/rider/api/groups/{gid}/route")
+async def rider_group_route_clear(gid: str, auth: tuple = Depends(rider_auth)):
+    cfg, prof, _ = auth
+    return _with_qr(_route_call(groups.set_route, cfg, prof["id"], gid, None))
+
+
+@app.get("/rider/api/groups/{gid}/route.gpx")
+async def rider_group_route_file(gid: str, auth: tuple = Depends(rider_auth)):
+    r = _route_call(groups.route, auth[1]["id"], gid)
+    if not r:
+        raise HTTPException(404, "this group has no route")
+    from fastapi.responses import Response
+    safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in r["name"] or "route").strip()[:60] or "route"
+    return Response(routes.to_gpx(r["name"] or "Route", r["stops"], r["line"]), media_type="application/gpx+xml",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}.gpx"'})
+
+
+@app.get("/rider/api/places")
+async def rider_places(q: str, auth: tuple = Depends(rider_auth)):
+    return await _places(q, None, None)
 
 
 @app.delete("/rider/api/groups/{gid}")
