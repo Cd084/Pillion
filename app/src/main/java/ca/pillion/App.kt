@@ -36,6 +36,7 @@ class App : Application() {
     lateinit var location: LocationTracker
     lateinit var notifier: Notifier
     lateinit var ride: Ride
+    lateinit var voice: ca.pillion.ride.Voice
     lateinit var buddies: Buddies
 
     private val _carConnected = MutableStateFlow(false)
@@ -61,6 +62,7 @@ class App : Application() {
         notifier = Notifier(this)
         inbox = Inbox(this, scope)
         buddies = Buddies(this, scope)
+        voice = ca.pillion.ride.Voice(this) { _carConnected.value }
         ride = Ride(this, scope)
         buddies.start()
         _phoneRide.value = settings.phoneRide

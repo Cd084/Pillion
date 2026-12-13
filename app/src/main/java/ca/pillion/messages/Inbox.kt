@@ -154,7 +154,7 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
         think(c.id) // replies get ready while the rider hears the message
         app.notifier.cancel(c.id)
         app.notifier.show(fresh)
-        if (app.settings.speechMode == "announce") app.speaker.say(Speech.announce(fresh))
+        if (app.settings.speechMode == "announce") app.speaker.say(Speech.announce(fresh)) { app.ride.announced(c.id) }
         _arrived.tryEmit(c.id)
     }
 

@@ -93,15 +93,49 @@ class Ride(private val app: App, private val scope: CoroutineScope) {
     // ---- showing and speaking ------------------------------------------------
 
     fun show(c: Card, speak: Boolean = true) {
+        if (c !== _card.value) app.voice.cancel()
         _card.value = c
         if (speak) say(c.speech) else { _speaking.value = false }
     }
 
     private fun say(text: String?) {
         if (text == null || !app.settings.speak) { _speaking.value = false; return }
+        app.voice.cancel()
         _speaking.value = true
         val shown = _card.value
-        app.speaker.say(text) { if (_card.value === shown) _speaking.value = false }
+        app.speaker.say(text) { if (_card.value === shown) { _speaking.value = false; listenFor(shown) } }
+    }
+
+    // ---- voice answers -------------------------------------------------------
+
+    /** Listening for a spoken YES / NO (see [Voice]). */
+    val listening: StateFlow<Boolean> get() = app.voice.listening
+
+    /** "New message from Alex… would you like to listen to it?" has been said
+     *  (by the inbox): listen for the answer if that message is on show. */
+    fun announced(id: String) {
+        val cur = _card.value
+        if (cur.conv == id) listenFor(cur)
+    }
+
+    /** After a YES / NO question has been said: listen for the answer, if the
+     *  rider turned voice answers on. Unclear words get one "Say yes or no." */
+    private fun listenFor(card: Card, retry: Boolean = true) {
+        if (!app.settings.voiceAnswers || !app.active) return
+        val c = card.conv?.let { app.inbox.get(it) } ?: return
+        if (c.step == Step.WAIT || c.stepSeq != card.seq) return
+        app.voice.listen { heard, text ->
+            if (_card.value !== card) return@listen
+            when (heard) {
+                Heard.YES -> answer(true)
+                Heard.NO -> answer(false)
+                Heard.AGAIN -> again()
+                null -> if (text.isNotBlank() && retry) {
+                    _speaking.value = true
+                    app.speaker.say("Say yes or no.") { if (_card.value === card) { _speaking.value = false; listenFor(card, retry = false) } }
+                }
+            }
+        }
     }
 
     /** "Say it again" / ▶: the question again, in full (or the newest message). */
@@ -110,7 +144,7 @@ class Ride(private val app: App, private val scope: CoroutineScope) {
         if (c.speech == null && c.again == null) show(idle()) else say(c.again ?: c.speech)
     }
 
-    fun stop() { app.speaker.stop(); _speaking.value = false }
+    fun stop() { app.speaker.stop(); app.voice.cancel(); _speaking.value = false }
 
     /** What's on show when nothing else is: the newest message, or that there's none. */
     fun idle(): Card {

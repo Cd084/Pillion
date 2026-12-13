@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Read only: what the rider has on, sent with a message for context. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Voice answers (optional, off until turned on): a few seconds after each question. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Riding with the phone: bring the riding screen up when a message arrives. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- "Display over other apps": lets the riding screen come up over maps. -->
@@ -18,6 +20,10 @@
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- Voice answers: Android's speech recognizer. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
         <!-- Asking Android Auto whether it's connected. -->
         <provider android:authorities="androidx.car.app.connection" />

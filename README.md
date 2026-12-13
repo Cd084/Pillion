@@ -13,7 +13,8 @@ Everything is a **YES / NO** question, spoken through your earbuds or speakers a
 buttons. An AI writes the replies to fit what you're doing: where you are,
 whether you're heading home, your ETA, your calendar, who the person is, and how
 you usually write to them. Nothing is sent until you say YES, and it goes out
-through the app the message came from.
+through the app the message came from. With a mic, you can also just say "yes"
+or "no" (optional).
 
 ```
 "New message from Alex on WhatsApp. Would you like to listen to it?"   YES
@@ -96,6 +97,17 @@ The screenshots show made-up people.
   message arrives, and works in portrait and landscape. In the Google Play
   build, a new message also pops up on the car screen, like Google Messages
   does; tap it to open Pillion.
+- **Voice answers (optional, for anyone with a mic):** turn on **Answer by
+  saying yes or no** in the app. After each question Pillion listens for about
+  6 seconds: "yes" (yeah, yep, okay), "no" (nope, skip, not now) or "again".
+  Anything unclear gets one "Say yes or no", then the buttons wait as usual.
+  Speech is recognised on the phone by Android's offline recognizer (the app
+  offers to download its language pack). On the phone it hears a connected
+  Bluetooth headset or helmet intercom, otherwise the phone's own mic. In the
+  car (Google Play build) it uses the car's microphone, but only while Pillion
+  is on the car screen: Android Auto gives the mic to the app on screen, so
+  with Maps showing, tap the new-message pop-up first. The GitHub build doesn't
+  listen in the car.
 - **Suggests replies** using the chat history and what it knows about the trip:
   - whether you're moving and which way you're heading
   - your time by road to home or to an appointment
@@ -358,6 +370,9 @@ The app's privacy policy is in [PRIVACY.md](PRIVACY.md).
   where that member turned on "Show where I am", only to members who show
   theirs too; then the phone sends it every 15 seconds, and leaving the road
   takes them off the map straight away.
+- Voice answers (off unless turned on): the microphone is used only for a few
+  seconds after each question, and the speech is recognised on the phone. No
+  audio or words are saved or sent to your server or anyone else.
 - The map's tiles come from OpenFreeMap (OpenStreetMap data), with no key or
   account. They don't carry buddies' positions: those are drawn on the phone.
   In the car (Google Play build), Android Auto, Google's app on your phone,
@@ -480,8 +495,7 @@ The app's version is shown at the top of its main screen.
 - Test Waze's navigation notification (Google Maps is tested).
 - Per-user usage limits for the system AI.
 
-Bigger ideas for later (voice answers for people with a mic) are in
-[docs/IDEAS.md](docs/IDEAS.md).
+Bigger ideas for later go in [docs/IDEAS.md](docs/IDEAS.md).
 
 ## Licence
 

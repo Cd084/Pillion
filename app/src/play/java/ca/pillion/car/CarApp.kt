@@ -48,6 +48,8 @@ import ca.pillion.messages.Phase
 import ca.pillion.messages.Speech
 import ca.pillion.messages.Step
 import ca.pillion.ride.Look
+import ca.pillion.ride.MicSource
+import androidx.car.app.media.CarAudioRecord
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -87,6 +89,16 @@ class PillionSession : Session() {
     override fun onCreateScreen(intent: Intent): Screen {
         app.checkCar()
         app.updateRiding()
+        // Voice answers hear the rider through the car's microphone, which
+        // Android Auto only gives the app on the car screen: so only while
+        // Pillion is showing (with Maps on screen it gets no sound at all).
+        if (carContext.carAppApiLevel >= 5) {
+            val mic = CarMic(carContext)
+            lifecycle.addObserver(object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) { app.voice.carMic = mic }
+                override fun onStop(owner: LifecycleOwner) { if (app.voice.carMic === mic) { app.voice.carMic = null; app.voice.cancel() } }
+            })
+        }
         return TabsScreen(carContext)
     }
 
@@ -129,6 +141,7 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
                     }
                 }
                 jobs += s.launch { ride.buttons.collect { if (tab == HOME) invalidate() } }
+                jobs += s.launch { ride.listening.collect { if (tab == MESSAGES) invalidate() } }
                 jobs += s.launch { app.rules.rules.collect { if (tab == APPS) invalidate() } }
                 jobs += s.launch { app.buddies.groups.collect { if (tab == GROUP) invalidate() } }
                 jobs += s.launch { app.buddies.maps.collect { if (tab == GROUP) invalidate() } }
@@ -220,7 +233,8 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
             .setOnClickListener { ride.choose(c.id, c.stepSeq, true) }.build())
         q.addItem(Row.Builder().setTitle("NO").setImage(carContext.tile(R.drawable.ic_close, Look.RED))
             .setOnClickListener { ride.choose(c.id, c.stepSeq, false) }.build())
-        q.addItem(Row.Builder().setTitle("Say it again").setImage(carContext.tile(R.drawable.ic_volume, Look.BLUE))
+        q.addItem(Row.Builder().setTitle("Say it again").also { r -> if (ride.listening.value) r.addText("Listening… say yes or no") }
+            .setImage(carContext.tile(R.drawable.ic_volume, Look.BLUE))
             .setOnClickListener { ride.replay(c.id) }.build())
         left -= 3
         if (c.step == Step.INTRO && c.isLong && left > 0) {
@@ -489,6 +503,21 @@ class WhereScreen(ctx: CarContext, private val groupId: String) : Screen(ctx) {
             }
         }
     }
+}
+
+/**
+ * The car's microphone for voice answers (Car API 5+): 16 kHz mono PCM. Read
+ * returns -1 once the rider closes the microphone on the car screen.
+ */
+class CarMic(private val ctx: CarContext) : MicSource {
+    private var rec: CarAudioRecord? = null
+    @android.annotation.SuppressLint("MissingPermission")
+    override fun start(): Boolean = runCatching {
+        CarAudioRecord.create(ctx).also { it.startRecording(); rec = it }
+        true
+    }.getOrElse { android.util.Log.w("Pillion.Voice", "car mic", it); false }
+    override fun read(buf: ByteArray): Int = rec?.read(buf, 0, minOf(buf.size, CarAudioRecord.AUDIO_CONTENT_BUFFER_SIZE)) ?: -1
+    override fun stop() { rec?.let { runCatching { it.stopRecording() } }; rec = null }
 }
 
 /**

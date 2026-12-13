@@ -3,21 +3,6 @@
 Possible future features, written down so they aren't lost. Nothing here is
 planned or promised yet. They'll be picked up one at a time.
 
-## Voice answers for people with a mic
-
-Say "yes" or "no" instead of tapping. The buttons stay, and voice is optional.
-
-- Listen only for a few seconds after each question, and only for YES/NO words
-  (yes, yeah, yep / no, nope, skip, again). Android's on-device speech
-  recognition can do this without sending audio anywhere.
-- Easy on the phone's riding screen. In Android Auto it needs research: a media
-  app doesn't get the car's microphone directly.
-- Decision: do this properly with Google's Android Auto developer route, at
-  least for Pillion. That means a Car App Library app published through the
-  Play Store in an approved category, since sideloaded ones are hidden. The
-  same work unlocks the buddy map in the car.
-- Wind noise: ignore anything that isn't a clear match, and ask again.
-
 ## More
 
 More ideas still to come.
@@ -51,3 +36,9 @@ More ideas still to come.
   pin per buddy and the route's next stop beside the list. No route line (the
   POI map can't draw one). Google's car-app review still has to accept the
   category.
+- Voice answers (0.17.0): optional "yes" / "no" / "again" for 6 seconds after
+  each question, recognised on the phone (Android's offline recognizer). Phone:
+  Bluetooth headset or the phone's mic. Car (Google Play build): the car's mic,
+  only while Pillion is on the car screen (Android Auto gives the mic to the
+  app on screen; with Maps showing it gets no sound). Unclear words get one
+  "Say yes or no".

@@ -170,11 +170,13 @@ class RideActivity : ComponentActivity() {
     private fun TopBar() {
         val car by app.carConnected.collectAsState()
         val speaking by app.ride.speaking.collectAsState()
+        val listening by app.ride.listening.collectAsState()
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Pillion", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF5A524))
                 Text(when {
                     speaking -> "Speaking…"
+                    listening -> "Listening… say yes or no"
                     car -> "Road mode · Android Auto connected"
                     else -> "Road mode"
                 }, fontSize = 15.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)

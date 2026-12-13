@@ -1,6 +1,6 @@
 # Pillion privacy policy
 
-Effective 12 December 2026 (AI routes, a new route service, and the car's group map added). Applies to the Pillion Android app (package
+Effective 12 December 2026 (AI routes, a new route service, the car's group map, and voice answers added). Applies to the Pillion Android app (package
 `ca.pillion`), from Google Play or from GitHub, published by cd084.
 
 ## The short version
@@ -80,9 +80,17 @@ them and reads their state for you.
 points using OpenStreetMap or Google, which then receive the address. The
 server owner can switch this off.
 
+**Microphone (voice answers).** Only if you turn on "Answer by saying yes or
+no" and allow the microphone. Pillion then listens for a few seconds after each
+YES / NO question, through a connected Bluetooth headset, the phone's microphone,
+or in the car (Google Play build) the car's microphone while Pillion is on the
+car screen. The speech is turned into words on the phone by Android's offline
+speech recognizer, and only "yes", "no" or "again" is acted on. No audio or words
+are saved, or sent to your server, the developer or anyone else.
+
 **Other permissions.** Showing the road screen over other apps and on a locked
 phone, so a message can be answered without unlocking the phone. Pillion has no
-microphone or camera access; it speaks using the phone's text-to-speech. The QR
+camera access; it speaks using the phone's text-to-speech. The QR
 code scanner for joining buddy groups is Google Play services' scanner; Pillion
 only receives the code that was scanned.
 

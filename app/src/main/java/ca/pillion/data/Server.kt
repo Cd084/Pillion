@@ -455,6 +455,10 @@ class Settings(context: Context) {
     var carAudio: String
         get() = prefs.getString("car_audio", "guidance") ?: "guidance"
         set(v) = prefs.edit().putString("car_audio", v).apply()
+    /** Answer YES / NO questions by voice too (needs the microphone). */
+    var voiceAnswers: Boolean
+        get() = prefs.getBoolean("voice_answers", false)
+        set(v) = prefs.edit().putBoolean("voice_answers", v).apply()
     /** Phone calendars the rider has unticked. */
     var hiddenCalendars: Set<Long>
         get() = prefs.getStringSet("hidden_calendars", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()

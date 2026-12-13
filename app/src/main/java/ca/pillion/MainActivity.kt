@@ -12,6 +12,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +59,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import ca.pillion.messages.MessageListener
 import ca.pillion.messages.Phase
+import ca.pillion.ride.Heard
 import ca.pillion.ride.RideActivity
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -96,6 +99,10 @@ class MainActivity : ComponentActivity() {
         var voice by remember { mutableStateOf(s.voice) }
         var rate by remember { mutableFloatStateOf(s.speechRate) }
         var carAudio by remember { mutableStateOf(s.carAudio) }
+        var voiceOn by remember { mutableStateOf(s.voiceAnswers) }
+        var lang by remember { mutableStateOf("") }
+        var heard by remember { mutableStateOf("") }
+        val listening by app.voice.listening.collectAsState()
         var hidden by remember { mutableStateOf(s.hiddenCalendars) }
         val ttsReady by app.speaker.ready.collectAsState()
         val car by app.carConnected.collectAsState()
@@ -285,6 +292,49 @@ class MainActivity : ComponentActivity() {
                 }
                 Text("More voices: install another text-to-speech engine or voice pack in Android settings, then pick it here.",
                     color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            } }
+
+            Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Voice answers", style = MaterialTheme.typography.titleMedium)
+                Toggle("Answer by saying yes or no", voiceOn) { on ->
+                    voiceOn = on; s.voiceAnswers = on
+                    if (on && !granted(Manifest.permission.RECORD_AUDIO)) askPermissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                }
+                Text("After each question, Pillion listens for a few seconds: \"yes\" (yeah, yep), \"no\" (nope, skip) or " +
+                    "\"again\". The buttons still work. Speech is recognised on the phone and never saved or sent. In the car it " +
+                    "uses the car's microphone (Google Play version); on the phone, a Bluetooth headset or helmet intercom if " +
+                    "one is connected, otherwise the phone's microphone.",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                if (voiceOn) {
+                    LaunchedEffect(refresh) { app.voice.checkLanguage { lang = it } }
+                    if (!granted(Manifest.permission.RECORD_AUDIO))
+                        Need("Microphone", false) { askPermissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
+                    when (lang) {
+                        "ready" -> Text("✓ Offline speech recognition ready", color = MaterialTheme.colorScheme.primary)
+                        "downloading" -> Text("Offline speech is downloading…", color = Color.Gray)
+                        "download" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Needs the offline speech pack", Modifier.weight(1f), color = Color(0xFFFF6B6B))
+                            OutlinedButton({ app.voice.downloadLanguage(); lang = "downloading" }) { Text("Download") }
+                        }
+                        "none" -> Text("This phone has no offline speech recognition for its language, so voice answers can't work.",
+                            color = Color(0xFFFF6B6B))
+                    }
+                    if (granted(Manifest.permission.RECORD_AUDIO) && lang == "ready") Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton({
+                            heard = ""
+                            app.voice.listen { h, text ->
+                                heard = when (h) {
+                                    Heard.YES -> "Heard YES"
+                                    Heard.NO -> "Heard NO"
+                                    Heard.AGAIN -> "Heard AGAIN (say it again)"
+                                    null -> if (text.isBlank()) "Heard nothing" else "Heard \"$text\": not a yes or no"
+                                }
+                            }
+                        }, enabled = !listening) { Text(if (listening) "Listening…" else "Try it") }
+                        Spacer(Modifier.width(12.dp))
+                        Text(heard)
+                    }
+                }
             } }
 
             if (granted(Manifest.permission.READ_CALENDAR)) {
