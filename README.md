@@ -153,7 +153,8 @@ The screenshots show made-up people.
   app: **Google Maps from here** (the stops still to go), or **Other maps app**
   (a GPX file for OsmAnd, Organic Maps and others). Buddies then show as "3 km
   ahead on the route" or "off the route", and the car's Group tab gets a
-  **Next stop** tile that hands the next stop to the car's navigation app.
+  **Next stop** tile that hands the next stop to the car's navigation app
+  (it's on the car's group map too).
 - **AI routes**: instead of placing stops yourself, type the trip into
   **Describe a trip for the AI** on the Plan route page (or the settings page)
   and tap **Make a route**: "a twisty half-day loop with a coffee stop", "back
@@ -359,6 +360,8 @@ The app's privacy policy is in [PRIVACY.md](PRIVACY.md).
   takes them off the map straight away.
 - The map's tiles come from OpenFreeMap (OpenStreetMap data), with no key or
   account. They don't carry buddies' positions: those are drawn on the phone.
+  In the car (Google Play build), Android Auto, Google's app on your phone,
+  draws the group map, so Pillion hands it the buddies' names and positions.
 - Shared routes: your server asks the Valhalla router (set on the admin page;
   FOSSGIS's valhalla1.openstreetmap.de by default, or the OSRM router if it's
   down) for the roads between a route's stops, and OpenStreetMap's Nominatim
@@ -458,7 +461,8 @@ The app's version is shown at the top of its main screen.
     sideloaded Car App Library apps.
   - **Google Play** (`./gradlew :app:bundlePlayRelease`): real Android Auto
     screens (Car App Library), which Android Auto shows for apps installed from
-    Play.
+    Play. It's a points-of-interest (POI) app, the category whose apps get a
+    map in the car, for the group map.
 
   Signing comes from `key.properties`, which isn't in git. Pushing a `v*` tag
   builds both on GitHub Actions (the APK goes on the release, the Play bundle is
