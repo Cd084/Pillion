@@ -136,9 +136,12 @@ The screenshots show made-up people.
   group while they're on the road (off until they turn it on), and how far away
   buddies may be and still show. Members who show theirs see the others on an
   OpenStreetMap map in the app (**Buddy groups → Map**, or **Map** in the road
-  screen's Group tab). In the car, Android Auto only lets navigation and
-  points-of-interest apps draw maps, so the Group tab has **Where everyone is**:
-  a list like "Sam, 2.4 km behind".
+  screen's Group tab). In the car (Google Play build), the Group tab's
+  **Group map** shows Android Auto's own map with a coloured pin per buddy
+  and a list beside it: "Sam · 2.4 km behind on the route", plus the route's
+  next stop (tap to navigate there). Someone who stops showing theirs stays
+  greyed out as "last seen here" until you close the map. The GitHub build
+  shows the same list without the map.
 - **Shared routes**: whoever started a group can give it one route: stops
   planned in the app (search a place, add where you are, or long-press the
   map) or on the settings page, where a GPX file can be loaded too. The roads
@@ -473,7 +476,7 @@ The app's version is shown at the top of its main screen.
 - Test Waze's navigation notification (Google Maps is tested).
 - Per-user usage limits for the system AI.
 
-Bigger ideas for later (voice answers, a car map) are in
+Bigger ideas for later (voice answers for people with a mic) are in
 [docs/IDEAS.md](docs/IDEAS.md).
 
 ## Licence

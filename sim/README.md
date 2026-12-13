@@ -24,6 +24,7 @@ sim\run.ps1            # emulator, hub + server, both apps, console in the brows
 sim\run.ps1 -Build     # rebuild the APKs first
 sim\run.ps1 -Dhu       # also the Desktop Head Unit
 sim\run.ps1 -Device <serial>   # a USB phone instead of the emulator
+sim\run.ps1 -Play -Dhu -Device <serial>   # the Google Play build (Car App Library screens, car group map)
 ```
 
 The first run creates `sim/data` (made-up rider "Sim Rider"). Use `-Reset` to start

@@ -2,6 +2,16 @@ package ca.pillion.car
 
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.text.SpannableString
+import android.text.Spanned
+import androidx.car.app.model.CarLocation
+import androidx.car.app.model.Distance
+import androidx.car.app.model.DistanceSpan
+import androidx.car.app.model.Metadata
+import androidx.car.app.model.Place
+import androidx.car.app.model.PlaceListMapTemplate
+import androidx.car.app.model.PlaceMarker
+import ca.pillion.data.BuddySpot
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -51,8 +61,10 @@ import kotlinx.coroutines.launch
  *  - **Home**: Home Assistant buttons as tiles, coloured by state.
  *  - **Apps**: switch messaging apps on and off.
  *  - **Group**: buddy groups' quick messages (tap, then YES; S.O.S. asks twice),
- *    and "Where everyone is" for groups the user shows themselves on: a list
- *    ("Sam, 2.4 km behind"). Only POI and navigation apps may draw maps in the car.
+ *    and "Group map" for groups the user shows themselves on: Android Auto's
+ *    own map with a pin per buddy ("Sam · 2.4 km behind"). Pillion is a
+ *    points-of-interest (POI) app for this, since only POI and navigation
+ *    apps get a map in the car.
  *    A group with a shared route gets a "Next stop" tile: it hands that stop to
  *    the car's navigation app (Google Maps, Waze...).
  *
@@ -290,7 +302,7 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
         groups.filter { it.share }.forEach { g ->
             val buddies = app.buddies.maps.value[g.id]?.buddies.orEmpty()
             val nearest = buddies.minByOrNull { b -> fix?.let { Buddies.distance(it.lat, it.lon, b.lat, b.lon).first } ?: 0.0 }
-            items.addItem(GridItem.Builder().setTitle(if (groups.size > 1) "Where's ${g.name}" else "Where everyone is")
+            items.addItem(GridItem.Builder().setTitle(if (groups.size > 1) "Map: ${g.name}" else "Group map")
                 .setText(when {
                     nearest == null -> "Nobody on the road"
                     buddies.size == 1 -> "${nearest.name}, ${Buddies.near(fix, nearest, app.buddies.maps.value[g.id]?.me)}"
@@ -344,17 +356,25 @@ class TabsScreen(ctx: CarContext) : Screen(ctx) {
 }
 
 /**
- * Where the buddies showing theirs are, nearest first: "Sam · 2.4 km behind".
- * A list, since only POI and navigation apps may draw a map in the car.
+ * The group map in the car: Android Auto draws the map (Pillion is a
+ * points-of-interest app), with a pin and a row per buddy ("Sam · 2.4 km
+ * behind on the route") and one for the route's next stop (tap: navigate).
+ *
+ * The car limits how often a screen may change, apart from refreshes that keep
+ * the same rows. So the rows stay in the order buddies first appear, and a
+ * buddy who drops off keeps their row (and last pin) until the screen closes.
  */
 class WhereScreen(ctx: CarContext, private val groupId: String) : Screen(ctx) {
     private val app get() = carContext.applicationContext as App
+    /** Buddies seen while this screen is open, in the order they first appeared. */
+    private val seen = LinkedHashMap<String, BuddySpot>()
+    private var loaded = false
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             private var job: Job? = null
             override fun onStart(owner: LifecycleOwner) {
-                job = lifecycleScope.launch { app.buddies.maps.collect { invalidate() } }
+                job = lifecycleScope.launch { app.buddies.maps.collect { if (it[groupId] != null) loaded = true; invalidate() } }
                 lifecycleScope.launch { app.buddies.loadMap(groupId) }
             }
             override fun onStop(owner: LifecycleOwner) { job?.cancel() }
@@ -363,23 +383,111 @@ class WhereScreen(ctx: CarContext, private val groupId: String) : Screen(ctx) {
 
     override fun onGetTemplate(): Template {
         val g = app.buddies.group(groupId)
+        val map = app.buddies.maps.value[groupId]
+        val mine = map?.me
         val fix = app.location.fix()
-        val mine = app.buddies.maps.value[groupId]?.me
-        val buddies = app.buddies.maps.value[groupId]?.buddies.orEmpty()
-            .sortedBy { b -> fix?.let { Buddies.distance(it.lat, it.lon, b.lat, b.lon).first } ?: 0.0 }
+        val here = fix?.let { it.lat to it.lon } ?: mine?.let { it.lat to it.lon }
+        val live = map?.buddies.orEmpty()
+        val liveIds = live.map { it.id }.toSet()
+        live.sortedBy { it.name.lowercase() }.forEach { seen[it.id] = it }
+        val title = g?.name ?: "Group map"
+        // Every row needs a distance, so without a position there's only the list.
+        if (here == null) return listTemplate(title, live)
+
         val limit = runCatching {
-            carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+            carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_PLACE_LIST)
         }.getOrDefault(6)
         val items = ItemList.Builder()
-        if (buddies.isEmpty()) items.setNoItemsMessage("Nobody who shows where they are is on the road right now.")
-        buddies.take(limit).forEach { b ->
-            items.addItem(Row.Builder().setTitle(b.name).addText(Buddies.near(fix, b, mine))
+        var rows = 0
+        // The next stop once on the route; before that, the start if it's near
+        // (a far one would zoom the map out past the buddies).
+        val next = g?.route?.let { r ->
+            app.buddies.nextStop(groupId)?.let { Triple("Next stop", ca.pillion.data.RouteStop(it.name, it.lat, it.lon), it.metres) }
+                ?: r.stops.firstOrNull()?.let { s ->
+                    val m = Buddies.distance(here.first, here.second, s.lat, s.lon).first
+                    if (m <= START_NEAR_M) Triple("Route start", s, m) else null
+                }
+        }
+        if (next != null) {
+            val (label, stop, metres) = next
+            items.addItem(Row.Builder().setTitle(label)
+                .addText(distanceText(metres, "· ${stop.name}"))
+                .setMetadata(place(stop.lat, stop.lon, PlaceMarker.Builder()
+                    .setIcon(carContext.icon(R.drawable.ic_route), PlaceMarker.TYPE_ICON)
+                    .setColor(CarColor.createCustom(ROUTE, ROUTE)).build()))
+                .setOnClickListener { navigate(stop) }.build())
+            rows++
+        }
+        if (seen.isEmpty() && rows == 0) items.setNoItemsMessage("Nobody who shows where they are is on the road right now.")
+        seen.values.take((limit - rows).coerceAtLeast(0)).forEach { b ->
+            val n = Buddies.nearParts(fix, b, mine)
+            val gone = b.id !in liveIds
+            val metres = n.metres ?: Buddies.distance(here.first, here.second, b.lat, b.lon).first
+            val words = when {
+                gone -> "· last seen here"
+                n.metres != null -> n.words
+                else -> "· ${n.words}"
+            }
+            items.addItem(Row.Builder().setTitle(b.name)
+                .addText(distanceText(metres, words))
+                .setMetadata(place(b.lat, b.lon, PlaceMarker.Builder()
+                    .setLabel(initials(b.name))
+                    .setColor(if (gone) CarColor.DEFAULT else colourFor(b.id)).build()))
+                .build())
+        }
+        return PlaceListMapTemplate.Builder()
+            .setTitle(title)
+            .setHeaderAction(Action.BACK)
+            .setCurrentLocationEnabled(true)
+            .setOnContentRefreshListener { lifecycleScope.launch { app.buddies.loadMap(groupId) } }
+            .also { if (!loaded) it.setLoading(true) else it.setItemList(items.build()) }
+            .build()
+    }
+
+    /** The list, for when there's no position yet to measure from. */
+    private fun listTemplate(title: String, live: List<BuddySpot>): Template {
+        val items = ItemList.Builder()
+        if (live.isEmpty()) items.setNoItemsMessage("Nobody who shows where they are is on the road right now.")
+        live.sortedBy { it.name.lowercase() }.take(6).forEach { b ->
+            items.addItem(Row.Builder().setTitle(b.name).addText(Buddies.near(null, b, null))
                 .setImage(carContext.tile(R.drawable.ic_group, Look.BLUE)).build())
         }
-        return ListTemplate.Builder().setSingleList(items.build())
-            .setTitle(g?.name ?: "Where everyone is")
-            .setHeaderAction(Action.BACK)
-            .build()
+        return ListTemplate.Builder().setSingleList(items.build()).setTitle(title).setHeaderAction(Action.BACK).build()
+    }
+
+    private fun navigate(s: ca.pillion.data.RouteStop) {
+        runCatching {
+            carContext.startCarApp(Intent(CarContext.ACTION_NAVIGATE, android.net.Uri.parse("geo:${s.lat},${s.lon}")))
+        }.onFailure { carContext.toast("Couldn't open navigation") }
+    }
+
+    companion object {
+        private val ROUTE = 0xFF5B21B6.toInt()
+        private const val START_NEAR_M = 100_000.0
+        private val PINS = intArrayOf(0xFF1D4ED8.toInt(), 0xFFB45309.toInt(), 0xFF047857.toInt(),
+            0xFFBE123C.toInt(), 0xFF0E7490.toInt(), 0xFF7C3AED.toInt(), 0xFF4D7C0F.toInt())
+
+        /** Same buddy, same colour. */
+        fun colourFor(id: String): CarColor = PINS[Math.floorMod(id.hashCode(), PINS.size)].let { CarColor.createCustom(it, it) }
+
+        /** Up to 3 letters for the pin: "Sam Lee" -> "SL", "Alex" -> "AL". */
+        fun initials(name: String): String {
+            val words = name.trim().split(' ').filter { it.isNotEmpty() }
+            val s = if (words.size > 1) words.take(3).joinToString("") { it.take(1) } else name.trim().take(2)
+            return s.uppercase().ifEmpty { "?" }
+        }
+
+        private fun place(lat: Double, lon: Double, marker: PlaceMarker) =
+            Metadata.Builder().setPlace(Place.Builder(CarLocation.create(lat, lon)).setMarker(marker).build()).build()
+
+        /** "2.4 km behind on the route", with the distance in the car's units. */
+        private fun distanceText(metres: Double, words: String): CharSequence {
+            val d = if (metres < 1000) Distance.create(Math.round(metres / 50) * 50.0, Distance.UNIT_METERS)
+                    else Distance.create(Math.round(metres / 100) / 10.0, Distance.UNIT_KILOMETERS)
+            return SpannableString("  $words").apply {
+                setSpan(DistanceSpan.create(d), 0, 1, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            }
+        }
     }
 }
 

@@ -272,18 +272,27 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
          *  north", "right by you"; with ", 3 min ago" when it's old. Ahead or
          *  behind when the user is moving, otherwise a compass direction. */
         fun near(me: Fix?, b: BuddySpot, mine: BuddySpot? = null): String {
+            val n = nearParts(me, b, mine)
+            return n.metres?.let { "${dist(it)} ${n.words}" } ?: n.words
+        }
+
+        /** [near] in two parts, for the car map: a distance it shows in the car's
+         *  units, and the words after it ("behind on the route"). No distance
+         *  for "off the route" and "right by you". */
+        data class Near(val metres: Double?, val words: String)
+
+        fun nearParts(me: Fix?, b: BuddySpot, mine: BuddySpot? = null): Near {
             val ago = if (b.age >= 90) ", ${b.age / 60} min ago" else ""
             // On a group route: ahead or behind along it, or off it.
             if (mine?.along_m != null && b.along_m != null && !mine.off_route) {
-                if (b.off_route) return "off the route$ago"
+                if (b.off_route) return Near(null, "off the route$ago")
                 val d = b.along_m - mine.along_m
-                if (abs(d) < 150) return "right by you$ago"
-                return "${dist(abs(d))} ${if (d > 0) "ahead" else "behind"} on the route$ago"
+                if (abs(d) < 150) return Near(null, "right by you$ago")
+                return Near(abs(d), "${if (d > 0) "ahead" else "behind"} on the route$ago")
             }
-            me ?: return if (b.off_route) "off the route$ago" else "on the road$ago"
+            me ?: return Near(null, if (b.off_route) "off the route$ago" else "on the road$ago")
             val (metres, bearing) = distance(me.lat, me.lon, b.lat, b.lon)
-            if (metres < 150) return "right by you$ago"
-            val dist = dist(metres)
+            if (metres < 150) return Near(null, "right by you$ago")
             val heading = me.bearing?.takeIf { (me.speed_mps ?: 0.0) >= 3.0 }
             val dir = if (heading != null) {
                 val turn = (bearing - heading + 540) % 360 - 180
@@ -294,7 +303,7 @@ class Buddies(private val app: App, private val scope: CoroutineScope) {
                     else -> "to your left"
                 }
             } else compass(bearing)
-            return "$dist $dir$ago"
+            return Near(metres, "$dir$ago")
         }
 
         private fun dist(metres: Double) = when {

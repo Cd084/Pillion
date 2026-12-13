@@ -18,15 +18,6 @@ Say "yes" or "no" instead of tapping. The buttons stay, and voice is optional.
   same work unlocks the buddy map in the car.
 - Wind noise: ignore anything that isn't a clear match, and ask again.
 
-## Group map in the car
-
-The phone has the group map (0.13.0); the car shows a list ("Sam, 2.4 km
-behind"), because Android Auto only lets navigation and points-of-interest
-(POI) apps draw maps. Pillion is in the IOT category.
-
-- Try adding the POI category, whose map template (drawn by Android Auto) can
-  show buddies as places. Google's car-app review has to accept it, and may not.
-
 ## More
 
 More ideas still to come.
@@ -55,3 +46,8 @@ More ideas still to come.
   real cafés/fuel/food, orders the stops, and trims or retries to fit the time
   asked. Routes moved to Valhalla (vehicle type; no highways/tolls/ferries),
   OSRM as the backup.
+- Group map in the car (0.16.0, Google Play build): Pillion moved from the IOT
+  to the points-of-interest (POI) category, so Android Auto draws a map with a
+  pin per buddy and the route's next stop beside the list. No route line (the
+  POI map can't draw one). Google's car-app review still has to accept the
+  category.

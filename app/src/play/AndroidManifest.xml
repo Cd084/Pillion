@@ -4,6 +4,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- A points-of-interest app: Android Auto draws the group map. -->
+    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
+
     <!-- No unencrypted connections at all in the Play build. -->
     <application
         android:usesCleartextTraffic="false"
@@ -21,7 +24,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.IOT" />
+                <category android:name="androidx.car.app.category.POI" />
             </intent-filter>
         </service>
     </application>

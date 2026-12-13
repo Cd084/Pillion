@@ -1,6 +1,6 @@
 # Pillion privacy policy
 
-Effective 12 December 2026 (AI routes and a new route service added). Applies to the Pillion Android app (package
+Effective 12 December 2026 (AI routes, a new route service, and the car's group map added). Applies to the Pillion Android app (package
 `ca.pillion`), from Google Play or from GitHub, published by cd084.
 
 ## The short version
@@ -50,7 +50,10 @@ Auto connected, or road mode on):
   the road takes you off the map straight away; turning the switch off stops it.
   The map itself comes from OpenFreeMap (OpenStreetMap data): the phone fetches
   map tiles for the area on screen, which tells OpenFreeMap that area, but not
-  anyone's position.
+  anyone's position. In the car (Google Play build), Android Auto draws the
+  map: Pillion hands it the buddies' names and positions, and the next route
+  stop, to show on the car screen. Android Auto is Google's app on your phone
+  and works under Google's privacy policy.
 - Shared group routes: the stops of a route the group's creator plans are
   kept with the group until it ends or the route is removed, and every member
   sees them. To work out the roads, your server sends the stops' coordinates to

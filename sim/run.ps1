@@ -8,11 +8,13 @@
   sim\run.ps1 -Build          # rebuild both APKs first
   sim\run.ps1 -Dhu            # also open the Desktop Head Unit (real Android Auto screens)
   sim\run.ps1 -Device RFGL21QY5GR   # use a USB phone instead of the emulator
+  sim\run.ps1 -Play -Dhu -Device X  # the Google Play build (Car App Library screens, group map)
 #>
 param(
     [switch]$Build,         # rebuild the APKs
     [switch]$Dhu,           # start the Desktop Head Unit too
     [switch]$Reset,         # fresh sim data (new rider key)
+    [switch]$Play,          # the Google Play build instead of the GitHub one (USB phone only)
     [string]$Device = "",   # adb serial; default: the emulator
     [string]$Avd = "Pillion_Phone",
     [string]$DhuSize = "800x480"   # 800x480, 1280x720 or 1920x1080
@@ -52,11 +54,12 @@ if ($Device -like "emulator-*") { $pc = "10.0.2.2" } else {
 }
 
 # 2. APKs.
-$pillionApk = "$root\app\build\outputs\apk\github\debug\app-github-debug.apk"
+$flavor = if ($Play) { "play" } else { "github" }
+$pillionApk = "$root\app\build\outputs\apk\$flavor\debug\app-$flavor-debug.apk"
 $simApk = "$root\sim\simchat\build\outputs\apk\debug\simchat-debug.apk"
 if ($Build -or -not (Test-Path $pillionApk) -or -not (Test-Path $simApk)) {
     Say "Building Pillion (debug) and Sim Chat"
-    Push-Location $root; & .\gradlew.bat :app:assembleGithubDebug :simchat:assembleDebug -q; Pop-Location
+    Push-Location $root; & .\gradlew.bat ":app:assemble$(if ($Play) { "Play" } else { "Github" })Debug" :simchat:assembleDebug -q; Pop-Location
     if ($LASTEXITCODE) { throw "build failed" }
 }
 
@@ -79,6 +82,7 @@ if (-not $hubUp) {
 # 4. Install and set up both apps.
 Say "Installing Sim Chat and Pillion (debug)"
 & $adb @d install -r -g $simApk | Out-Null
+if ($Play -and $Device -like "emulator-*") { throw "-Play needs a USB phone: the Play build only talks https, except to 127.0.0.1" }
 & $adb @d install -r -g $pillionApk | Out-Null
 & $adb @d shell cmd notification allow_listener ca.pillion.debug/ca.pillion.messages.MessageListener
 & $adb @d shell pm grant ca.pillion.debug android.permission.ACCESS_BACKGROUND_LOCATION 2>$null
