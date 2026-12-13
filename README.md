@@ -418,6 +418,9 @@ can replace the other without losing your settings or history.
    the time").
 4. Optional: in Android Auto's settings, turn off its own message notifications
    so you don't get two alerts for each message.
+5. Optional, if you have a mic: in the **Voice answers** card, turn on **Answer
+   by saying yes or no**, allow the microphone, tap **Download** if it says the
+   offline speech pack is needed, then **Try it**.
 
 **Without Android Auto** (phone on the handlebars): skip step 2 and tap
 **Start road mode**. Then, on the same screen:
@@ -464,6 +467,22 @@ the car stays silent while the screen still reacts:
    works in most cars.
 3. Still silent? With the phone on USB, `adb logcat -s Pillion.Audio` shows
    whether the car granted audio focus each time Pillion tried to speak.
+
+### Voice answers don't hear me
+
+1. In the car, Pillion must be on the car screen: Android Auto only gives the
+   car's microphone to the app showing. With Maps up, tap the new-message
+   pop-up (or Pillion's icon), then **Say it again**. The **Say it again** row
+   shows "Listening… say yes or no" while it listens.
+2. Voice answers in the car need the Google Play build; the GitHub APK only
+   listens on the phone's road screen.
+3. Check the **Voice answers** card says "Offline speech recognition ready",
+   and use **Try it** to see what it heard. One clear word works best: "yes",
+   "no", "again".
+4. On the phone, a helmet intercom or earbuds must be connected as a Bluetooth
+   headset (calls), not only for music, or the phone's own mic is used.
+5. With the phone on USB, `adb logcat -s Pillion.Voice` shows how much sound
+   arrived and whether it heard yes, no, nothing or something else.
 
 The app's version is shown at the top of its main screen.
 
