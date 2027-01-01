@@ -64,8 +64,9 @@ import ca.pillion.ride.RideActivity
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** Phone screen: connect to the server, grant permissions, try it out. */
-class MainActivity : ComponentActivity() {
+/** Settings: connect to the server, grant permissions, try it out. The app itself
+ *  opens on the messages ([RideActivity]); this is behind its gear. */
+class SettingsActivity : ComponentActivity() {
     private val app get() = application as App
     private var refresh by mutableIntStateOf(0)
 
@@ -117,7 +118,7 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("Pillion", style = MaterialTheme.typography.headlineMedium)
+                Text("Pillion settings", style = MaterialTheme.typography.headlineMedium)
                 Text("  version ${BuildConfig.VERSION_NAME}${if (BuildConfig.FLAVOR == "github") " (GitHub)" else ""}",
                     color = Color.Gray, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(bottom = 4.dp))
@@ -126,7 +127,7 @@ class MainActivity : ComponentActivity() {
                 color = if (car) MaterialTheme.colorScheme.primary else Color.Gray)
 
             // No Android Auto screen: ride with the phone on the bars instead.
-            Button({ startActivity(Intent(this@MainActivity, RideActivity::class.java)) },
+            Button({ app.setPhoneRide(true); startActivity(Intent(this@SettingsActivity, RideActivity::class.java)) },
                 Modifier.fillMaxWidth().height(72.dp)) {
                 Text(if (riding) "Open the road screen" else "Start road mode", style = MaterialTheme.typography.titleLarge)
             }
@@ -164,7 +165,7 @@ class MainActivity : ComponentActivity() {
                 Text("Buddy groups", style = MaterialTheme.typography.titleMedium)
                 Text(if (groups.isEmpty()) "Quick messages (\"Stopping for fuel\", \"S.O.S.\") with people you're travelling with."
                      else groups.joinToString(" · ") { it.name }, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-                Button({ startActivity(Intent(this@MainActivity, ca.pillion.buddies.GroupsActivity::class.java)) }) {
+                Button({ startActivity(Intent(this@SettingsActivity, ca.pillion.buddies.GroupsActivity::class.java)) }) {
                     Text(if (groups.isEmpty()) "Start or join a group" else "Buddy groups (${groups.size})")
                 }
             } }
@@ -190,12 +191,12 @@ class MainActivity : ComponentActivity() {
                 Need("Read message notifications", listenerOn()) {
                     startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
                         .putExtra(AndroidSettings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                            ComponentName(this@MainActivity, MessageListener::class.java).flattenToString()))
+                            ComponentName(this@SettingsActivity, MessageListener::class.java).flattenToString()))
                 }
                 Need("Notifications", granted(Manifest.permission.POST_NOTIFICATIONS)) {
                     askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                 }
-                Need("Bring the road screen up over other apps (maps)", AndroidSettings.canDrawOverlays(this@MainActivity)) {
+                Need("Bring the road screen up over other apps (maps)", AndroidSettings.canDrawOverlays(this@SettingsActivity)) {
                     startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         android.net.Uri.parse("package:$packageName")))
                 }
@@ -233,6 +234,19 @@ class MainActivity : ComponentActivity() {
                         Text(label)
                     }
                 }
+                var wait by remember { mutableIntStateOf(s.waitMinutes) }
+                var waitOpen by remember { mutableStateOf(false) }
+                Text("A message I don't answer counts as read after", color = Color.Gray)
+                Box {
+                    OutlinedButton({ waitOpen = true }, Modifier.fillMaxWidth()) { Text(waitLabel(wait)) }
+                    DropdownMenu(waitOpen, { waitOpen = false }) {
+                        listOf(5, 15, 30, 60, 120, 0).forEach { m ->
+                            DropdownMenuItem({ Text(waitLabel(m)) }, { wait = m; s.waitMinutes = m; app.inbox.expire(); waitOpen = false })
+                        }
+                    }
+                }
+                Text("Only in Pillion: the messaging app still shows it as unread. Messages you read, answer or clear outside Pillion leave its list within seconds.",
+                    color = Color.Gray, style = MaterialTheme.typography.bodySmall)
                 Toggle("Work without Android Auto (for testing)", alwaysOn) { alwaysOn = it; s.alwaysOn = it; app.updateRiding() }
                 OutlinedButton({ app.simulate() }) { Text("Try a pretend message") }
             } }
@@ -375,6 +389,13 @@ class MainActivity : ComponentActivity() {
                 }
             } }
         }
+    }
+
+    private fun waitLabel(minutes: Int) = when {
+        minutes == 0 -> "No limit"
+        minutes < 60 -> "$minutes minutes"
+        minutes == 60 -> "1 hour"
+        else -> "${minutes / 60} hours"
     }
 
     @Composable

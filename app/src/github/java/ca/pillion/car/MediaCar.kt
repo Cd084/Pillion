@@ -23,7 +23,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import ca.pillion.App
-import ca.pillion.MainActivity
+import ca.pillion.ride.RideActivity
 import ca.pillion.R
 import ca.pillion.messages.Phase
 import ca.pillion.messages.Speech
@@ -76,7 +76,7 @@ class PillionMediaService : MediaLibraryService() {
         super.onCreate()
         player = CardPlayer(app)
         session = MediaLibrarySession.Builder(this, player, Callback())
-            .setSessionActivity(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            .setSessionActivity(PendingIntent.getActivity(this, 0, Intent(this, RideActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build()
 

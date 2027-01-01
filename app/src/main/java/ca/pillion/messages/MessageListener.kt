@@ -8,6 +8,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import ca.pillion.App
 import ca.pillion.data.ChatLine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Watches chat notifications. Each one carries the last few messages of the
@@ -43,14 +45,17 @@ class MessageListener : NotificationListenerService() {
             // Keep the conversation even when not riding, so the AI knows what
             // was said in between.
             app.history.record(conv.id, sbn.packageName, conv.isGroup, conv.lines)
+            val newest = conv.lines.last()
+            if (newest.me) { // answered: by Pillion (already gone from the inbox), or outside it
+                app.inbox.readElsewhere(conv.id, replied = true)
+                return
+            }
             if (!app.active && !app.checkCar()) return
             // Read it only inside the app's hours.
             if (!rule.readNow()) return
-            val newest = conv.lines.last()
             val sig = "${newest.ts}|${newest.text}"
             if (lastSeen[conv.id] == sig) return // same notification re-posted
             lastSeen[conv.id] = sig
-            if (newest.me) return // our own reply echoed back
             Log.i(TAG, "message in ${conv.id}")
             app.inbox.incoming(conv)
         } catch (e: Exception) {
@@ -61,11 +66,19 @@ class MessageListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
         if (sbn.packageName in Navigation.APPS) { Navigation.removed(sbn.packageName, sbn.notification); return }
         val id = convOf.remove(sbn.key) ?: return
+        val app = application as App
+        // Read, answered or cleared outside Pillion: it's no longer waiting. Some
+        // apps take a notification down and put it straight back, so look again
+        // in a moment.
+        if (Waiting.dealtWith(reason)) app.scope.launch {
+            delay(REPOST_MS)
+            if (id !in convOf.values) app.inbox.readElsewhere(id)
+        }
         // Tapped, or the app cleared it because the chat was opened: the rider
         // read it on the phone (and may have replied there, unseen by us).
         // Swiped away (REASON_CANCEL) doesn't count: probably not answered.
         if (reason != REASON_CLICK && reason != REASON_APP_CANCEL) return
-        (application as App).history.readOnPhone(id)
+        app.history.readOnPhone(id)
     }
 
     private fun parse(appName: String, pkg: String, n: Notification): Conversation? {
@@ -118,5 +131,6 @@ class MessageListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "Pillion.Listener"
+        private const val REPOST_MS = 3_000L
     }
 }

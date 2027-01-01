@@ -11,6 +11,7 @@ import ca.pillion.messages.Conversation
 import ca.pillion.messages.Outcome
 import ca.pillion.messages.Speech
 import ca.pillion.messages.Step
+import ca.pillion.messages.Waiting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -157,7 +158,7 @@ class Ride(private val app: App, private val scope: CoroutineScope) {
     private fun busyElsewhere(id: String): Boolean {
         val other = _card.value.conv?.takeIf { it != id } ?: return false
         val c = app.inbox.get(other) ?: return false
-        return c.step != Step.ANNOUNCE && c.step != Step.INTRO
+        return Waiting.partway(c.step)
     }
 
     // ---- the YES / NO steps ----------------------------------------------------

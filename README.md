@@ -32,7 +32,8 @@ or "no" (optional).
 
 ### On the phone
 
-No Android Auto screen? Tap **Start road mode** and the phone becomes the road
+Pillion opens on your messages, like its car screen; settings are behind the
+gear. No Android Auto screen? Tap **Start** and the phone becomes the road
 screen. When a message arrives it comes up by itself, over maps or the lock
 screen. The buttons are huge, one word each, and every tap buzzes.
 
@@ -91,6 +92,11 @@ The screenshots show made-up people.
   on the road. The AI sees what was said in between, not just the newest message, so
   its replies don't drag up old questions. If you read a chat on the phone
   itself, Pillion notes that you may have replied there.
+- **Nothing old left waiting.** A message you read, answer or clear outside
+  Pillion leaves its list a few seconds later. One you never answer counts as
+  read after 30 minutes; change that under **Options** in the settings (5
+  minutes to 2 hours, or no limit). The messaging app itself still shows it as
+  unread.
 - **Two screens, same questions:** Android Auto (Messages, Home, Apps and
   Group tabs), or the phone's own road screen for when there's no Android
   Auto. The road screen pops up over other apps and the lock screen when a
@@ -409,7 +415,8 @@ can replace the other without losing your settings or history.
 2. APK only: in the Android Auto app settings, tap **Version** 10 times to
    unlock developer settings. Then go to ⋮ → Developer settings and turn on
    **Unknown sources**.
-3. Open Pillion and enter:
+3. Open Pillion (it starts on the settings until it's connected; after that
+   they're behind the gear) and enter:
    - the server address
    - your phone key
    - if you use Cloudflare Access, the service token's Client ID and Secret
@@ -423,7 +430,8 @@ can replace the other without losing your settings or history.
    offline speech pack is needed, then **Try it**.
 
 **Without Android Auto** (phone on the handlebars): skip step 2 and tap
-**Start road mode**. Then, on the same screen:
+**Start** on the main screen (or **Start road mode** in the settings). Then, in
+the settings:
 
 - turn on **Bring the road screen up over other apps** ("Display over other
   apps"), so it can come up over Google Maps or Waze;
@@ -431,8 +439,8 @@ can replace the other without losing your settings or history.
   locked phone**.
 
 The phone's own screen timeout can stay as it is; the road screen keeps the
-screen on while it's showing. **Stop road mode** is on the screen and in the
-"Road mode" notification.
+screen on while it's showing. **Stop** is on the screen, and **Stop road
+mode** is in the "Road mode" notification.
 
 To test at home, turn on "Work without Android Auto" and use "Try a pretend
 message".
@@ -461,7 +469,7 @@ Pillion pauses your music or audiobook and speaks like a navigation voice. If
 the car stays silent while the screen still reacts:
 
 1. Update to 0.13.1 or later, which fixed silent speech over Android Auto.
-2. Only if it's still silent: on Pillion's main screen, scroll to the **Voice**
+2. Only if it's still silent: in Pillion's settings (the gear), scroll to the **Voice**
    card and, under **Car audio** (below **Test voice**), pick **Like music (try
    this if the car stays silent)**. The default, **Like a navigation voice**,
    works in most cars.
@@ -484,7 +492,7 @@ the car stays silent while the screen still reacts:
 5. With the phone on USB, `adb logcat -s Pillion.Voice` shows how much sound
    arrived and whether it heard yes, no, nothing or something else.
 
-The app's version is shown at the top of its main screen.
+The app's version is shown at the top of its settings.
 
 ## Building
 

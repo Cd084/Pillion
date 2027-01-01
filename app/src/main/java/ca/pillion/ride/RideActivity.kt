@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.pillion.App
 import ca.pillion.R
+import ca.pillion.SettingsActivity
 import ca.pillion.buddies.Buddies
 import ca.pillion.buddies.dot
 import ca.pillion.buddies.stopDots
@@ -80,24 +82,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The phone's riding screen: the same YES / NO questions as Android Auto, for
+ * What the app opens on, and the phone's riding screen: the same YES / NO questions as Android Auto, for
  * riders with the phone mounted on the bars and earbuds in. Huge buttons, one
  * question at a time, and Pillion says everything out loud.
  *
- * It stays on, shows over the lock screen, and comes up by itself when a
- * message arrives (see [ca.pillion.Notifier.popUp]). Opening it starts
- * riding; "Stop" ends it.
+ * Opening it just shows the messages. "Start" turns road mode on: then it
+ * stays on, shows over the lock screen, and comes up by itself when a message
+ * arrives (see [ca.pillion.Notifier.popUp]). "Stop" ends that. Settings are
+ * behind the gear.
  */
 class RideActivity : ComponentActivity() {
     private val app get() = application as App
 
+    /** Bumps when the app is opened again: back to Messages. */
+    private var opened by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (stopAsked(intent)) return
-        if (!app.phoneRide.value) app.setPhoneRide(true)
-        setShowWhenLocked(true)
-        setTurnScreenOn(true)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        roadMode(app.phoneRide.value)
+        lifecycleScope.launch { app.phoneRide.collect { roadMode(it) } }
+        // Not set up yet: there can't be any messages, so start with the settings.
+        if (savedInstanceState == null && !app.phoneRide.value &&
+            (app.settings.serverUrl.isBlank() || app.settings.token.isBlank())) openSettings()
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFF5A524), background = Color.Black, surface = Color.Black)) {
@@ -108,8 +115,18 @@ class RideActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        stopAsked(intent)
+        if (!stopAsked(intent)) opened++
     }
+
+    /** Only on the road: stay on, and show over the lock screen. */
+    private fun roadMode(on: Boolean) {
+        setShowWhenLocked(on)
+        setTurnScreenOn(on)
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
 
     /** "Stop riding" from the notification. */
     private fun stopAsked(i: Intent?): Boolean {
@@ -123,6 +140,7 @@ class RideActivity : ComponentActivity() {
         super.onResume()
         app.rideScreenShowing = true
         app.notifier.clearPopUp()
+        app.inbox.expire()
     }
 
     override fun onPause() {
@@ -141,6 +159,7 @@ class RideActivity : ComponentActivity() {
     private fun RideScreen() {
         var tab by rememberSaveable { mutableStateOf(Tab.MESSAGES) }
         val items by app.inbox.items.collectAsState()
+        LaunchedEffect(opened) { if (opened > 0) tab = Tab.MESSAGES }
         // A new message: back to Messages, wherever the rider was.
         LaunchedEffect(items.firstOrNull()?.id, items.firstOrNull()?.stepSeq) {
             if (items.isNotEmpty() && items.first().step == Step.ANNOUNCE) tab = Tab.MESSAGES
@@ -169,21 +188,30 @@ class RideActivity : ComponentActivity() {
     @Composable
     private fun TopBar() {
         val car by app.carConnected.collectAsState()
+        val riding by app.phoneRide.collectAsState()
         val speaking by app.ride.speaking.collectAsState()
         val listening by app.ride.listening.collectAsState()
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Pillion", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF5A524))
                 Text(when {
                     speaking -> "Speaking…"
                     listening -> "Listening… say yes or no"
-                    car -> "Road mode · Android Auto connected"
-                    else -> "Road mode"
+                    riding && car -> "Road mode · Android Auto connected"
+                    riding -> "Road mode"
+                    car -> "Android Auto connected"
+                    else -> "Road mode is off"
                 }, fontSize = 15.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            BigButton("Stop", R.drawable.ic_close, Color(0xFF1E293B), Modifier.heightIn(min = 52.dp).width(120.dp),
+            Box(Modifier.size(52.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1E293B)).tapOnce { openSettings() },
+                contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_settings), "Settings", Modifier.size(26.dp), tint = Color.White)
+            }
+            BigButton(if (riding) "Stop" else "Start", if (riding) R.drawable.ic_close else R.drawable.ic_play,
+                if (riding) Color(0xFF1E293B) else Color(Look.GREEN), Modifier.heightIn(min = 52.dp).width(120.dp),
                 fontSize = 18.sp, iconSize = 22.dp, horizontal = true) {
-                app.setPhoneRide(false); finish()
+                app.setPhoneRide(!riding)
             }
         }
     }
@@ -271,12 +299,19 @@ class RideActivity : ComponentActivity() {
     /** Nothing waiting: the last result, then the Home buttons (no need to switch tabs). */
     @Composable
     private fun Idle(card: Card, showHome: () -> Unit) {
+        val car by app.carConnected.collectAsState()
+        val riding by app.phoneRide.collectAsState()
+        val reading = car || riding || app.settings.alwaysOn
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF111827)).padding(14.dp)) {
                 val done = card.id == "done"
                 Text(if (done) card.title else "No messages waiting", fontSize = 26.sp, fontWeight = FontWeight.Bold,
                     color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (done) card.subtitle else "New ones are read out as they arrive", fontSize = 18.sp,
+                Text(when {
+                    done -> card.subtitle
+                    reading -> "New ones are read out as they arrive"
+                    else -> "Tap Start to have new ones read out. Android Auto starts by itself."
+                }, fontSize = 18.sp,
                     color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Box(Modifier.weight(1f).fillMaxWidth()) { HomeTab() }

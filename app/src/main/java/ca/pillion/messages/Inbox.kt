@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
 import android.util.Log
 import androidx.core.app.RemoteInput
 import ca.pillion.App
@@ -13,11 +15,13 @@ import ca.pillion.data.Option
 import ca.pillion.data.SuggestRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -72,6 +76,7 @@ data class Conversation(
     val asked: Int = 0,          // questions asked this round
     val rejected: List<String> = emptyList(), // replies the rider said NO to
     val closeTo: String = "",    // the reply they said was close, to build on
+    val touched: Long = 0,       // when it arrived or was last answered (elapsedRealtime), see [Waiting]
 ) {
     /** This round's replies, best first (at most two). */
     val replies: List<Option> get() = options.filter { !it.isQuestion }.take(2)
@@ -122,6 +127,27 @@ object ReplyFlow {
     const val MAX_QUESTIONS = 2
 }
 
+/** When a waiting message counts as read without being answered in Pillion. */
+object Waiting {
+    /** Nobody has touched it for the rider's time limit ([minutes]; 0 = no limit). */
+    fun expired(touched: Long, now: Long, minutes: Int) = minutes > 0 && now - touched >= minutes * 60_000L
+
+    /** The rider is in the middle of choosing a reply. */
+    fun partway(step: Step) = step != Step.ANNOUNCE && step != Step.INTRO
+
+    /** The message's own notification went away because the rider opened or
+     *  cleared it, or the app saw the chat being read (here or on another device). */
+    fun dealtWith(reason: Int) = when (reason) {
+        NotificationListenerService.REASON_CLICK,
+        NotificationListenerService.REASON_CANCEL,
+        NotificationListenerService.REASON_CANCEL_ALL,
+        NotificationListenerService.REASON_APP_CANCEL,
+        NotificationListenerService.REASON_APP_CANCEL_ALL,
+        NotificationListenerService.REASON_GROUP_SUMMARY_CANCELED -> true
+        else -> false
+    }
+}
+
 /**
  * Messages waiting for an answer while riding. The notification listener puts
  * them in, the car screens walk the rider through YES / NO steps (see [Step]),
@@ -142,6 +168,8 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
     private val jobs = mutableMapOf<String, Job>()
     private val steps = AtomicInteger(1)
 
+    init { scope.launch { while (isActive) { delay(EXPIRE_CHECK_MS); expire() } } }
+
     fun get(id: String) = _items.value.firstOrNull { it.id == id }
 
     /** A new message arrived (or an update to a thread we already have). A new
@@ -149,7 +177,7 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
     fun incoming(c: Conversation) {
         // "Read everything" skips "would you like to listen to it?".
         val first = if (app.settings.speechMode == "all") Step.INTRO else Step.ANNOUNCE
-        val fresh = c.copy(step = first, stepSeq = steps.getAndIncrement())
+        val fresh = c.copy(step = first, stepSeq = steps.getAndIncrement(), touched = SystemClock.elapsedRealtime())
         _items.update { list -> listOf(fresh) + list.filter { it.id != c.id } }
         think(c.id) // replies get ready while the rider hears the message
         app.notifier.cancel(c.id)
@@ -207,11 +235,29 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
         app.notifier.cancel(id)
     }
 
+    /** Messages left alone for the rider's time limit count as read. */
+    fun expire() {
+        val now = SystemClock.elapsedRealtime()
+        _items.value.filter { Waiting.expired(it.touched, now, app.settings.waitMinutes) }.forEach {
+            Log.i(TAG, "time limit, counts as read: ${it.id}")
+            dismiss(it.id)
+        }
+    }
+
+    /** Conversation [id] was read or cleared outside Pillion. An answer the
+     *  rider is in the middle of stays, unless they've [replied] there. */
+    fun readElsewhere(id: String, replied: Boolean = false) {
+        val c = get(id) ?: return
+        if (!replied && Waiting.partway(c.step)) return
+        Log.i(TAG, "${if (replied) "answered" else "read"} outside Pillion: $id")
+        dismiss(id)
+    }
+
     private fun end(id: String, say: String): Outcome { dismiss(id); return Outcome.Ended(say) }
 
     /** Go to the next step: [f] changes the conversation, and the step gets a new number. */
     private fun move(id: String, f: (Conversation) -> Conversation): Outcome {
-        set(id) { f(it).copy(stepSeq = steps.getAndIncrement()) }
+        set(id) { f(it).copy(stepSeq = steps.getAndIncrement(), touched = SystemClock.elapsedRealtime()) }
         return get(id)?.let { Outcome.Next(it) } ?: Outcome.Ended("That message has gone.")
     }
 
@@ -292,7 +338,10 @@ class Inbox(private val app: App, private val scope: CoroutineScope) {
     private fun set(id: String, f: (Conversation) -> Conversation) =
         _items.update { list -> list.map { if (it.id == id) f(it) else it } }
 
-    companion object { private const val TAG = "Pillion.Inbox" }
+    companion object {
+        private const val TAG = "Pillion.Inbox"
+        private const val EXPIRE_CHECK_MS = 30_000L
+    }
 }
 
 /** Everything Pillion says, in one place. */

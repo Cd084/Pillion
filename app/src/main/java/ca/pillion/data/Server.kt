@@ -443,6 +443,10 @@ class Settings(context: Context) {
         get() = prefs.getString("speech_mode", null) ?: if (prefs.getBoolean("speak", true)) "announce" else "off"
         set(v) = prefs.edit().putString("speech_mode", v).apply()
     val speak: Boolean get() = speechMode != "off"
+    /** Minutes a message waits for an answer before it counts as read (0 = no limit). */
+    var waitMinutes: Int
+        get() = prefs.getInt("wait_minutes", 30)
+        set(v) = prefs.edit().putInt("wait_minutes", v).apply()
     /** Text-to-speech voice name ("" = the phone's default) and speed (1.0 = normal). */
     var voice: String
         get() = prefs.getString("voice", "") ?: ""

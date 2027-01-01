@@ -51,15 +51,11 @@
         </provider>
 
         <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="ca.pillion.ride"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Buddy groups: start, join, invite. Also opens for a group's QR code
              (pillion://join/1234) scanned with the phone's camera. -->
@@ -81,8 +77,8 @@
             android:name="com.google.mlkit.vision.DEPENDENCIES"
             android:value="barcode_ui" />
 
-        <!-- The phone's riding screen: the same YES / NO questions, for riders
-             without Android Auto. Shows over the lock screen. -->
+        <!-- The app's main screen: messages first, like the car's. In road mode it
+             also shows over the lock screen, for riders without Android Auto. -->
         <activity
             android:name=".ride.RideActivity"
             android:exported="false"
@@ -90,6 +86,18 @@
             android:taskAffinity="ca.pillion.ride"
             android:excludeFromRecents="false"
             android:theme="@style/Theme.Pillion" />
+
+        <!-- The launcher icon. It keeps the name it had when the app opened on the
+             settings, so icons already on a home screen survive the update. -->
+        <activity-alias
+            android:name=".MainActivity"
+            android:exported="true"
+            android:targetActivity=".ride.RideActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
 
         <!-- Reads incoming WhatsApp / Messages / Slack notifications and
